@@ -1,0 +1,141 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6a85920ba14007849ba86b972ec3d580, type: 3}
+  m_Name: Surface_PackedDirt
+  m_EditorClassIdentifier: Assembly-CSharp::SurfaceConfig
+  label: "\u0423\u043F\u043B\u043E\u0442\u043D\u0435\u043D\u043D\u0430\u044F \u0437\u0435\u043C\u043B\u044F"
+  debugColor: {r: 0.55, g: 0.42, b: 0.28, a: 1}
+  hardSurface: 0
+  peakMu: 0.9
+  slipPeakLong: 0.14
+  slipPeakLatDeg: 7
+  longitudinal:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 1
+      outSlope: 1
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0.46
+      outSlope: 0.46
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 2
+      value: 0.92
+      inSlope: -0.05749999
+      outSlope: -0.05749999
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 4
+      value: 0.85
+      inSlope: -0.02375
+      outSlope: -0.02375
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 8
+      value: 0.8
+      inSlope: -0.012500003
+      outSlope: -0.012500003
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  lateral:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 1
+      outSlope: 1
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0.45
+      outSlope: 0.45
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 2
+      value: 0.9
+      inSlope: -0.06750001
+      outSlope: -0.06750001
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 4
+      value: 0.83
+      inSlope: -0.02375
+      outSlope: -0.02375
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 8
+      value: 0.78
+      inSlope: -0.012500003
+      outSlope: -0.012500003
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  longitudinalGripMultiplier: 1
+  lateralGripMultiplier: 1
+  rollingResistance: 0.015
+  maxSinkage: 0.01
+  sinkageResistance: 0.5
+  sinkSpeedFade: 5
+  restSinkFactor: 1
+  slipDigFactor: 0.1
+  sinkResponse: 3
+  softness: 0.02
+  viscousDrag: 0
+  viscousLimit: 0.35
+  spinViscousDrag: 0
+  noiseScale: 0.6
+  noiseAmplitude: 0.05
+  noiseSpeed: 0.25
+  mudPackFactor: 0
+  mudPackRecovery: 8
+  mudPackBuild: 2

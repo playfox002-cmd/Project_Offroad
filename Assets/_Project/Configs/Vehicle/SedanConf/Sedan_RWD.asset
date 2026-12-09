@@ -1,0 +1,544 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c3e4b62f7a7e54f44817735780827975, type: 3}
+  m_Name: Sedan_RWD
+  m_EditorClassIdentifier: Assembly-CSharp::VehicleConfig
+  chassis:
+    mass: 1400
+    dragArea: 0.58
+    downforceArea: 0
+    downforceFrontBias: 0.5
+    airDensity: 1.225
+    wheelRadius: 0.32
+    wheelWidth: 0.2
+    wheelMass: 17
+    maxAngularVelocity: 14
+    linearDamping: 0.01
+    angularDamping: 0.12
+    airborneDragTorque: 4
+    freeSpinOmegaMax: 220
+    airborneReactionAccel: 110
+    drivelineDragTorque: 35
+    obstacleClimb: 0.85
+    climbProbeReach: 0.85
+    climbMinNormalY: 0.18
+    climbMaxHeightFraction: 0.75
+    wallImpactStiffness: 250000
+    wallImpactDamping: 5000
+    wallImpactMaxG: 30
+    scalePhysics: 0
+    wheelScanGroups: 1
+    wheelHardCollider: 0
+    wheelHardColliderScale: 0.95
+    accelerationForces: 0
+    burnout: 0
+    burnoutThreshold: 0.9
+    burnoutLateralLoss: 0.7
+    burnoutRampRate: 3
+  suspension:
+    frontAxle:
+      type: 0
+      maxArticulationAngle: 0
+      articulationStopStiffness: 250000
+      articulationDamping: 0
+      articulationHysteresis: 0.08
+      torsionStiffness: 0
+      antiRollOverride: -1
+      arbRebound: -1
+      arbProgression: 1
+      camberCoupling: 0
+    rearAxle:
+      type: 1
+      maxArticulationAngle: 15
+      articulationStopStiffness: 50000
+      articulationDamping: 600
+      articulationHysteresis: 0.08
+      torsionStiffness: 14000
+      antiRollOverride: 0
+      arbRebound: -1
+      arbProgression: 1.2
+      camberCoupling: 0.35
+    axleOverrides: []
+    travel: 0.34
+    springRate: 20000
+    damperCompression: 1700
+    damperRebound: 2600
+    antiRollStiffness: 4000
+    safetyOffset: 0.51
+    rateSmoothing: 40
+    maxCompressionRate: 9
+    damperDeadzone: 0.005
+    loadDamperClamp: 2.5
+    springProgression:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 0
+        value: 1
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 0.7
+        value: 1.1
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 1
+        value: 1.35
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    bumpStopFraction: 0.22
+    bumpStopRate: 120000
+    bumpStopExponent: 2
+    bumpStopDamping: 2380
+    minExtension: 0.03
+    visualSmoothing: 22
+    snapThreshold: 0.001
+    airborneDroopFraction: 0.55
+  steering:
+    maxAngle: 40
+    steerRate: 100
+    speedFalloff:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 0
+        value: 1
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 12
+        value: 0.65
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 25
+        value: 0.4
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 45
+        value: 0.22
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    ackermann: 1
+    wheelbaseOverride: 0
+    trackOverride: 0
+  brakes:
+    maxTorque: 6500
+    frontBias: 0.62
+    handbrakeAxle: 0
+    handbrakeTorque: 3000
+    handbrakeRampTime: 0.1
+    parkingTorque: 3500
+    holdSpeed: 0.4
+  engine:
+    idleRpm: 850
+    redlineRpm: 6800
+    fuelCutBand: 400
+    launchRpm: 4301
+    rpmResponse: 35
+    rpmFilterTime: 0.1
+    torqueCurve:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 850
+        value: 150
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 2400
+        value: 225
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 4300
+        value: 245
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 6800
+        value: 185
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    frictionCurve:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 850
+        value: 14
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 2000
+        value: 30
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 4000
+        value: 52
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 6800
+        value: 80
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    engineBrakeMultiplier: 1.2
+    engineBrakeRpmLow: 0.95
+    engineBrakeRpmHigh: 1.6
+    idleGovernorTorque: 120
+    idleGovernorBand: 200
+    inertia: 0.26
+  transmission:
+    driveType: 1
+    frontTorqueSplit: 0.5
+    rearAxleWeights: []
+    forwardRatios:
+    - 3.9
+    - 2.3
+    - 1.5
+    - 1.05
+    - 0.82
+    reverseRatio: 3.6
+    finalDrive: 4.3
+    efficiency: 0.92
+    shiftTime: 0.18
+    autoByDefault: 1
+    drivelineInertia: 0.06
+    maxDrivelineInertiaAtWheel: 8
+    airborneDrivelineInertia: 0.05
+    useDesignSpeeds: 0
+    designSpeedsKmh:
+    - 35
+    - 60
+    - 90
+    - 115
+    - 150
+    - 180
+    upshiftCeilingFraction: 0.88
+    speedGovernorKmh: 0
+    governorBandKmh: 8
+    maxClutchTorque: 400
+    clutchEngageTime: 0.14
+    clutchDisengageTime: 0.1
+    clutchLockBand: 200
+    antiStallFactor: 1.05
+    shiftUpRpm: 5800
+    shiftDownRpm: 2100
+    shiftCooldown: 0.25
+    kickdownThreshold: 0.8
+    minUpshiftThrottle: 0.12
+    downshiftProtection: 0.95
+    reverseEngageSpeed: 1
+    reverseThroughNeutral: 1
+    reverseSpeedRule: 1
+    allow2H: 1
+    allow4H: 0
+    allow4L: 0
+    defaultMode: 0
+    highRangeRatio: 1
+    lowRangeRatio: 2.7
+    engagementTime: 0.4
+    highSwitchMaxSpeed: 10
+    lowSwitchMaxSpeed: 1.2
+    frontDiff: 0
+    rearDiff: 1
+    centerDiff: 0
+    diffLockAvailable: 1
+    centerLockAvailable: 0
+    lsdBiasRatio: 2.8
+    lsdPreload: 90
+    lockCouplingStiffness: 2500
+    windupResistance: 0.02
+    windupMinMu: 0.6
+  tire:
+    longitudinal:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 0
+        value: 0
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 0.15
+        value: 1
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 0.4
+        value: 0.88
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 1
+        value: 0.74
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    lateral:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 0
+        value: 0
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 7
+        value: 1.05
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 18
+        value: 1
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 90
+        value: 0.78
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    loadSensitivity:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 0
+        value: 1.12
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 1
+        value: 1
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 2
+        value: 0.92
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 3
+        value: 0.84
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    referenceLoad: 3500
+    tireStiffness: 180000
+    tireDamping: 3000
+    maxDeflection: 0.03
+    relaxationLongitudinal: 0.008
+    relaxationLateral: 0.006
+    relaxMotionSpeed: 0.6
+    relaxMotionRate: 60
+    rollingResistance: 0.011
+    rollingFadeSpeed: 0.15
+    spinOverload: 1.45
+    minSpinSpeed: 1
+    slipSpeedFloor: 0.5
+    lateralSpeedFalloff:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 0
+        value: 1
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 3
+        value: 1
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 10
+        value: 0.95
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 20
+        value: 0.85
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 35
+        value: 0.72
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 50
+        value: 0.6
+        inSlope: 0
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+  assists:
+    abs: 1
+    minCorneringBrakeShare: 0.2
+    tractionControl: 0
+    tractionBrake: 0.8
+    tractionBrakeTorque: 2400
+    tractionBrakeAirborne: 1
+  defaultSurfaceMu: 0.95

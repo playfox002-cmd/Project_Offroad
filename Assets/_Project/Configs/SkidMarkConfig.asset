@@ -1,0 +1,38 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 47050a47332ab3c4b91e342bce934dce, type: 3}
+  m_Name: SkidMarkConfig
+  m_EditorClassIdentifier: Assembly-CSharp::SkidMarkConfig
+  material: {fileID: 2100000, guid: a09dab2314d148e45b47b4b64f756171, type: 2}
+  minSpeed: 2
+  slipThreshold: 0.4
+  minPointDistance: 0.1
+  maxPointsPerSegment: 96
+  normalSplitAngle: 25
+  lifetime: 10
+  fadeDuration: 2
+  asphaltMinMu: 0.8
+  dirtMinMu: 0.6
+  sandMinMu: 0.4
+  mudMinMu: 0.2
+  asphaltColor: {r: 0.08, g: 0.08, b: 0.08, a: 0.8}
+  asphaltWidth: 1
+  dirtColor: {r: 0.35, g: 0.26, b: 0.17, a: 0.7}
+  dirtWidth: 1.2
+  sandColor: {r: 0.76, g: 0.7, b: 0.5, a: 0.6}
+  sandWidth: 1.5
+  mudColor: {r: 0.22, g: 0.14, b: 0.09, a: 0.75}
+  mudWidth: 1.3
+  snowColor: {r: 0.9, g: 0.92, b: 0.95, a: 0.5}
+  snowWidth: 1.1
+  baseWidth: 0.16
+  groundOffset: 0.015
