@@ -143,4 +143,4 @@ MonoBehaviour:
   skidWidthMultiplier: 1
   alwaysScrape: 0
   rollClip: {fileID: 0}
-  skidClip: {fileID: 8300000, guid: feb8ba1e61e0b8a49916eebda5ad188f, type: 3}
+  skidClip: {fileID: 0}

@@ -46,7 +46,7 @@ public class WheelSetupTool : EditorWindow
             "Шаблон — GameObject с MeshFilter+MeshRenderer.\n" +
             "• Пивот в центре колеса, ось вращения — локальная X, масштаб (1,1,1).\n" +
             "• Ставь шаблон в СТАТИЧЕСКУЮ позу.\n" +
-            "Создаются только визуалы. Пробник Vehicle строит сам из конфига.",
+            "На каждый объект колеса ставится компонент Wheel — его и правь.",
             MessageType.Info);
 
         vehicle = (Vehicle)EditorGUILayout.ObjectField("Vehicle", vehicle, typeof(Vehicle), true);
@@ -157,14 +157,12 @@ public class WheelSetupTool : EditorWindow
 
         if (replaceExisting)
         {
+            foreach (var wh in vehicle.GetComponentsInChildren<Wheel>(true))
+                if (wh && wh.transform != vehicle.transform) Undo.DestroyObjectImmediate(wh.gameObject);
+            // Старый список колёс на Vehicle больше не нужен.
             var so0 = new SerializedObject(vehicle);
             var wp0 = so0.FindProperty("wheels");
-            if (wp0 != null)
-                for (int i = 0; i < wp0.arraySize; i++)
-                {
-                    var vis = wp0.GetArrayElementAtIndex(i).FindPropertyRelative("visual").objectReferenceValue as Transform;
-                    if (vis && vis != vehicle.transform) Undo.DestroyObjectImmediate(vis.gameObject);
-                }
+            if (wp0 != null) { wp0.ClearArray(); so0.ApplyModifiedProperties(); }
         }
 
         var created = new List<Transform>();
@@ -192,6 +190,16 @@ public class WheelSetupTool : EditorWindow
                 var r = child.AddComponent<MeshRenderer>();
                 if (mr) r.sharedMaterials = mr.sharedMaterials;
             }
+            // Компонент колеса живёт на самом колесе.
+            var wheel = root.AddComponent<Wheel>();
+            wheel.wheelName = e.name;
+            wheel.visual = root.transform;
+            wheel.isSteering = e.isSteering;
+            wheel.isMotor = e.isMotor;
+            wheel.axleIndex = e.axleIndex;
+            wheel.suspensionOffset = Vector3.up * halfTravel;
+            wheel.springScale = 1f;
+            wheel.damperScale = 1f;
             created.Add(root.transform);
         }
 
@@ -199,19 +207,6 @@ public class WheelSetupTool : EditorWindow
         var wp = so.FindProperty("wheels");
         if (wp == null) { Debug.LogError("[WheelSetupTool] Не найдено поле 'wheels'."); return; }
         wp.ClearArray();
-        for (int i = 0; i < entries.Count; i++)
-        {
-            wp.InsertArrayElementAtIndex(i);
-            var el = wp.GetArrayElementAtIndex(i);
-            el.FindPropertyRelative("name").stringValue = entries[i].name;
-            el.FindPropertyRelative("visual").objectReferenceValue = created[i];
-            el.FindPropertyRelative("isSteering").boolValue = entries[i].isSteering;
-            el.FindPropertyRelative("isMotor").boolValue = entries[i].isMotor;
-            el.FindPropertyRelative("axleIndex").intValue = entries[i].axleIndex;
-            el.FindPropertyRelative("suspensionOffset").vector3Value = Vector3.up * halfTravel;
-            el.FindPropertyRelative("springScale").floatValue = 1f;
-            el.FindPropertyRelative("damperScale").floatValue = 1f;
-        }
         so.ApplyModifiedProperties();
         EditorUtility.SetDirty(vehicle);
         Undo.CollapseUndoOperations(group);

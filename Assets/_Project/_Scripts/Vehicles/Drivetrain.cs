@@ -307,12 +307,20 @@ public static class Differential
         }
         if (type == DiffType.LimitedSlip)
         {
-            float sign = torqueIn >= 0f ? 1f : -1f;
+            // Момент делим поровну (на прямой рыскания нет).
+            // Разницу скоростей гасит момент трения муфты: он парный (±c), поэтому
+            // не даёт момента рыскания. Предел муфты задаёт lsdBiasRatio:
+            // медленное колесо получает не больше bias × момента быстрого.
+            // Раздача момента блоку скорости — положительная обратная связь:
+            // медленное колесо за шаг перекручивалось, момент скакал ±1800 Н·м.
             float T = Mathf.Abs(torqueIn);
-            float tLow = Mathf.Min(Mathf.Min(T / (1f + bias), Mathf.Min(capA, capB)) + Mathf.Min(preload, T), T);
-            float tHigh = Mathf.Min(T - tLow, bias * tLow);
-            if (capA <= capB) { tA = sign * tLow; tB = sign * tHigh; }
-            else { tB = sign * tLow; tA = sign * tHigh; }
+            float b = Mathf.Max(1f, bias);
+            float share = T > 1e-4f ? Mathf.Min(1f, 2f * Mathf.Min(capA, capB) / T) : 1f;
+            tA = torqueIn * 0.5f * share;
+            tB = tA;
+            float lockMax = Mathf.Max(0f, preload) + T * 0.5f * (b - 1f) / (b + 1f);
+            float c = Mathf.Clamp((omegaB - omegaA) * lockK, -lockMax, lockMax);
+            cA = c; cB = -c;
             return;
         }
         {
@@ -393,7 +401,7 @@ public sealed class DrivetrainSystem
         RefreshInputState();
         CurrentGearCeilingKmh = Gearbox.CeilingMs(Gearbox.Gear, Transfer.RangeRatio, input.wheelRadius) * 3.6f;
         GovernorFactor = 1f;
-        if (cfg.speedGovernorKmh > 0f)
+        if (cfg.speedGovernorEnabled && cfg.speedGovernorKmh > 0f)
         {
             float band = Mathf.Max(1f, cfg.governorBandKmh);
             float kmh = input.speedMs * 3.6f;

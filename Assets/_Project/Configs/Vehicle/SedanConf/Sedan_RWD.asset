@@ -19,11 +19,11 @@ MonoBehaviour:
     downforceFrontBias: 0.5
     airDensity: 1.225
     wheelRadius: 0.32
-    wheelWidth: 0.2
-    wheelMass: 17
+    wheelWidth: 0.3
+    wheelMass: 20
     maxAngularVelocity: 14
-    linearDamping: 0.01
-    angularDamping: 0.12
+    linearDamping: 0.03
+    angularDamping: 0.25
     airborneDragTorque: 4
     freeSpinOmegaMax: 220
     airborneReactionAccel: 110
@@ -36,7 +36,7 @@ MonoBehaviour:
     wallImpactDamping: 5000
     wallImpactMaxG: 30
     scalePhysics: 0
-    wheelScanGroups: 1
+    wheelScanGroups: 2
     wheelHardCollider: 0
     wheelHardColliderScale: 0.95
     accelerationForces: 0
@@ -57,7 +57,7 @@ MonoBehaviour:
       arbProgression: 1
       camberCoupling: 0
     rearAxle:
-      type: 1
+      type: 2
       maxArticulationAngle: 15
       articulationStopStiffness: 50000
       articulationDamping: 600
@@ -68,7 +68,7 @@ MonoBehaviour:
       arbProgression: 1.2
       camberCoupling: 0.35
     axleOverrides: []
-    travel: 0.34
+    travel: 0.35
     springRate: 20000
     damperCompression: 1700
     damperRebound: 2600
@@ -119,6 +119,7 @@ MonoBehaviour:
     visualSmoothing: 22
     snapThreshold: 0.001
     airborneDroopFraction: 0.55
+    droopReserve: 0.06
   steering:
     maxAngle: 40
     steerRate: 100
@@ -168,8 +169,8 @@ MonoBehaviour:
     wheelbaseOverride: 0
     trackOverride: 0
   brakes:
-    maxTorque: 6500
-    frontBias: 0.62
+    maxTorque: 3000
+    frontBias: 0.68
     handbrakeAxle: 0
     handbrakeTorque: 3000
     handbrakeRampTime: 0.1
@@ -277,11 +278,11 @@ MonoBehaviour:
     frontTorqueSplit: 0.5
     rearAxleWeights: []
     forwardRatios:
-    - 3.9
-    - 2.3
-    - 1.5
-    - 1.05
-    - 0.82
+    - 7.631
+    - 4.7693753
+    - 3.1795833
+    - 2.1197224
+    - 1.5897917
     reverseRatio: 3.6
     finalDrive: 4.3
     efficiency: 0.92
@@ -290,16 +291,16 @@ MonoBehaviour:
     drivelineInertia: 0.06
     maxDrivelineInertiaAtWheel: 8
     airborneDrivelineInertia: 0.05
-    useDesignSpeeds: 0
+    useDesignSpeeds: 1
     designSpeedsKmh:
-    - 35
+    - 25
+    - 40
     - 60
     - 90
-    - 115
-    - 150
-    - 180
+    - 120
     upshiftCeilingFraction: 0.88
-    speedGovernorKmh: 0
+    speedGovernorEnabled: 0
+    speedGovernorKmh: 90
     governorBandKmh: 8
     maxClutchTorque: 400
     clutchEngageTime: 0.14
@@ -462,15 +463,18 @@ MonoBehaviour:
       m_PostInfinity: 2
       m_RotationOrder: 4
     referenceLoad: 3500
-    tireStiffness: 180000
-    tireDamping: 3000
-    maxDeflection: 0.03
+    tireStiffness: 90000
+    tireDamping: 4500
+    maxDeflection: 0.05
     relaxationLongitudinal: 0.008
     relaxationLateral: 0.006
     relaxMotionSpeed: 0.6
     relaxMotionRate: 60
     rollingResistance: 0.011
     rollingFadeSpeed: 0.15
+    gripBlendSpeed: 0.15
+    stictionSpeed: 0.25
+    stictionTravel: 0.03
     spinOverload: 1.45
     minSpinSpeed: 1
     slipSpeedFloor: 0.5
@@ -535,10 +539,14 @@ MonoBehaviour:
       m_PostInfinity: 2
       m_RotationOrder: 4
   assists:
+    absEnabled: 0
     abs: 1
     minCorneringBrakeShare: 0.2
+    tractionControlEnabled: 0
     tractionControl: 0
+    tractionBrakeEnabled: 0
     tractionBrake: 0.8
     tractionBrakeTorque: 2400
     tractionBrakeAirborne: 1
   defaultSurfaceMu: 0.95
+  usePhysicMaterialMu: 1

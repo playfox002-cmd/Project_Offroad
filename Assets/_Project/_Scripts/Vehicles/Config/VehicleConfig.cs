@@ -19,7 +19,11 @@ public class VehicleConfig : ScriptableObject
     [Header("Штатные системы")] public AssistSpec assists = new AssistSpec();
 
     [Header("Грунт по умолчанию")]
+    [Tooltip("μ, если у коллайдера нет ни SurfaceConfig, ни PhysicMaterial.")]
     [Range(0.05f, 1.5f)] public float defaultSurfaceMu = 0.9f;
+    [Tooltip("Если у грунта нет SurfaceConfig, брать μ из его PhysicMaterial " +
+             "(среднее static/dynamic friction). Само трение PhysX при этом не работает: колёса — лучи.")]
+    public bool usePhysicMaterialMu = true;
 
     [System.Serializable]
     public class ChassisSpec
@@ -68,10 +72,11 @@ public class VehicleConfig : ScriptableObject
         [Range(1, 4)] public int wheelScanGroups = 1;
 
         [Header("Твёрдый коллайдер колеса")]
-        [Tooltip("Сфера на ободе, прикреплённая к кузову. Даёт боковой удар колесом и не даёт пробить тонкую кромку. " +
-                 "Выкл = как раньше: колесо только луч, физического тела у него нет (по умолчанию).")]
-        public bool wheelHardCollider = false;
-        [Tooltip("Радиус сферы как доля радиуса колеса. Меньше 1 — сфера не выступает за покрышку.")]
+        [Tooltip("Твёрдый коллайдер колеса: выпуклый цилиндр по форме покрышки, прикреплённый к кузову. " +
+                 "Колесо упирается в стены и ящики, не проходя сквозь них визуалом. " +
+                 "Поверхность под самим колесом на него не давит, её считает шина. Выкл = колесо только луч.")]
+        public bool wheelHardCollider = true;
+        [Tooltip("Радиус цилиндра как доля радиуса колеса. Меньше 1 — коллайдер не выступает за покрышку.")]
         [Range(0.5f, 1f)] public float wheelHardColliderScale = 0.95f;
 
         [Header("Применение сил")]
@@ -210,6 +215,11 @@ public class VehicleConfig : ScriptableObject
                  "Колесо не опускается ниже ни в воздухе, ни при касании с нулевой нагрузкой. " +
                  "Off-road: 0.8–1.0, кроссовер/седан: 0.55–0.75. 1 = полный ход.")]
         [Range(0.3f, 1f)] public float airborneDroopFraction = 0.55f;
+        [Tooltip("Запас хода между статической позой колеса и ограничителем отбоя, м. " +
+                 "Под весом колесо должно висеть на пружине, а не лежать на упоре: без запаса " +
+                 "флаг упора переключается каждый подшаг и кузов дрожит на стоянке. " +
+                 "0 = взять 0.06 м.")]
+        [Range(0f, 0.2f)] public float droopReserve = 0.06f;
     }
 
     [System.Serializable]
@@ -294,6 +304,8 @@ public class VehicleConfig : ScriptableObject
         [Range(0.7f, 0.98f)] public float upshiftCeilingFraction = 0.88f;
 
         [Header("Электронный ограничитель скорости")]
+        [Tooltip("Включатель ограничителя. Выкл = скорость не ограничивается, speedGovernorKmh не читается.")]
+        public bool speedGovernorEnabled = true;
         public float speedGovernorKmh = 0f;
         public float governorBandKmh = 8f;
 
@@ -332,6 +344,7 @@ public class VehicleConfig : ScriptableObject
         public DiffType centerDiff = DiffType.Open;
         public bool diffLockAvailable, centerLockAvailable;
         [Range(1.2f, 6f)] public float lsdBiasRatio = 2.8f;
+        [Tooltip("Преднатяг муфты LSD, Н·м: минимальный момент трения муфты на стоянке и на малой разнице скоростей.")]
         public float lsdPreload = 100f;
         public float lockCouplingStiffness = 2500f;
         [Range(0f, 0.05f)] public float windupResistance = 0.02f;
@@ -382,6 +395,19 @@ public class VehicleConfig : ScriptableObject
         [Range(0.002f, 0.06f)] public float rollingResistance = 0.011f;
         public float rollingFadeSpeed = 0.15f;
 
+        [Header("Сцепление у нуля")]
+        [Tooltip("Скорость точки контакта (м/с), ниже которой боковая сила шины растёт плавно " +
+                 "от нуля, а не переключает знак скачком. Убирает дрожь и «ползание» на стоянке.")]
+        [Range(0.02f, 0.5f)] public float gripBlendSpeed = 0.15f;
+
+        [Header("Статическое трение (стоянка)")]
+        [Tooltip("Скорость точки контакта (м/с), ниже которой включается упругое трение пятна: " +
+                 "машина держится на уклоне, а не ползёт с постоянной скоростью.")]
+        [Range(0.05f, 0.6f)] public float stictionSpeed = 0.25f;
+        [Tooltip("Смещение пятна контакта (м) до пика сцепления. Меньше — жёстче удержание, " +
+                 "больше — плавнее трогание.")]
+        [Range(0.005f, 0.1f)] public float stictionTravel = 0.03f;
+
         [Header("Срыв колеса")]
         [Range(1.05f, 2.5f)] public float spinOverload = 1.6f;
         public float minSpinSpeed = 1f;
@@ -403,26 +429,46 @@ public class VehicleConfig : ScriptableObject
     [System.Serializable]
     public class AssistSpec
     {
-        [Tooltip("ABS. По умолчанию ВЫКЛ (Spintires-style): перетормаживание блокирует колёса.")]
+        [Header("ABS")]
+        [Tooltip("Включатель ABS. Выкл = ABS не трогает тормозной момент, поле abs ниже не читается.")]
+        public bool absEnabled = true;
+        [Tooltip("Сила ABS. По умолчанию ВЫКЛ (Spintires-style): перетормаживание блокирует колёса.")]
         [Range(0f, 1f)] public float abs = 0f;
+        [Tooltip("Минимальная доля тормозного момента, которую ABS оставляет колесу в повороте.")]
         [Range(0.05f, 0.5f)] public float minCorneringBrakeShare = 0.2f;
 
         [Header("Контроль тяги (TC)")]
-        [Tooltip("По умолчанию ВЫКЛ: избыток момента уходит в пробуксовку.")]
+        [Tooltip("Включатель TC. Выкл = момент не ограничивается, поле tractionControl ниже не читается.")]
+        public bool tractionControlEnabled = true;
+        [Tooltip("Сила TC. По умолчанию ВЫКЛ: избыток момента уходит в пробуксовку.")]
         [Range(0f, 1f)] public float tractionControl = 0f;
 
         [Header("EDL — подтормаживание буксующего колеса")]
+        [Tooltip("Включатель EDL. Выкл = буксующее колесо не подтормаживается, поля ниже не читаются.")]
+        public bool tractionBrakeEnabled = true;
+        [Tooltip("Сила EDL.")]
         [Range(0f, 1f)] public float tractionBrake = 0f;
         public float tractionBrakeTorque = 2400f;
         public bool tractionBrakeAirborne = true;
     }
 
-    [ContextMenu("Штатные системы/Выключить все ассисты (Spintires-style)")]
+    [ContextMenu("Штатные системы/Выключить все (Spintires-style)")]
     private void DisableAssists()
     {
-        assists.abs = 0f;
-        assists.tractionControl = 0f;
-        assists.tractionBrake = 0f;
+        assists.absEnabled = false;
+        assists.tractionControlEnabled = false;
+        assists.tractionBrakeEnabled = false;
+        transmission.speedGovernorEnabled = false;
+        MarkDirty();
+    }
+
+    [ContextMenu("Штатные системы/Включить все")]
+    private void EnableAssists()
+    {
+        assists.absEnabled = true;
+        assists.tractionControlEnabled = true;
+        assists.tractionBrakeEnabled = true;
+        transmission.speedGovernorEnabled = true;
         MarkDirty();
     }
 
@@ -446,6 +492,7 @@ public class VehicleConfig : ScriptableObject
         suspension.maxCompressionRate = Mathf.Max(0.5f, suspension.maxCompressionRate);
         suspension.bumpStopRate = Mathf.Max(0f, suspension.bumpStopRate);
         suspension.airborneDroopFraction = Mathf.Clamp(suspension.airborneDroopFraction, 0.3f, 1f);
+        suspension.droopReserve = Mathf.Clamp(suspension.droopReserve, 0f, 0.2f);
 
         ValidateAxle(suspension.frontAxle);
         ValidateAxle(suspension.rearAxle);
@@ -485,6 +532,9 @@ public class VehicleConfig : ScriptableObject
         tire.relaxMotionSpeed = Mathf.Max(0.05f, tire.relaxMotionSpeed);
         tire.relaxMotionRate = Mathf.Max(1f, tire.relaxMotionRate);
         tire.rollingFadeSpeed = Mathf.Max(0.02f, tire.rollingFadeSpeed);
+        tire.gripBlendSpeed = Mathf.Clamp(tire.gripBlendSpeed, 0.02f, 0.5f);
+        tire.stictionSpeed = Mathf.Clamp(tire.stictionSpeed, 0.05f, 0.6f);
+        tire.stictionTravel = Mathf.Clamp(tire.stictionTravel, 0.005f, 0.1f);
 
         if (tire.lateralSpeedFalloff == null || tire.lateralSpeedFalloff.length == 0)
             tire.lateralSpeedFalloff = new AnimationCurve(

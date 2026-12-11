@@ -20,8 +20,8 @@ MonoBehaviour:
     wheelWidth: 0.22
     wheelMass: 42
     maxAngularVelocity: 14
-    linearDamping: 0.01
-    angularDamping: 0.12
+    linearDamping: 0.03
+    angularDamping: 0.25
     airborneDragTorque: 4
     freeSpinOmegaMax: 220
     airborneReactionAccel: 110
@@ -277,7 +277,7 @@ MonoBehaviour:
     - 150
     - 180
     upshiftCeilingFraction: 0.88
-    speedGovernorKmh: 0
+    speedGovernorKmh: 70
     governorBandKmh: 8
     maxClutchTorque: 800
     clutchEngageTime: 0.14
@@ -438,9 +438,9 @@ MonoBehaviour:
       m_PostInfinity: 2
       m_RotationOrder: 4
     referenceLoad: 10500
-    tireStiffness: 180000
-    tireDamping: 3000
-    maxDeflection: 0.03
+    tireStiffness: 110000
+    tireDamping: 5500
+    maxDeflection: 0.055
     relaxationLongitudinal: 0.014
     relaxationLateral: 0.006
     relaxMotionSpeed: 0.6

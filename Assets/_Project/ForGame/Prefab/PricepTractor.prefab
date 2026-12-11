@@ -433,7 +433,6 @@ GameObject:
   - component: {fileID: 2791901594693474522}
   - component: {fileID: 5857921577293724895}
   - component: {fileID: 18979802588380445}
-  - component: {fileID: 3047841591412366485}
   m_Layer: 8
   m_Name: Model
   m_TagString: Player
@@ -591,28 +590,6 @@ ConfigurableJoint:
   m_EnablePreprocessing: 0
   m_MassScale: 1
   m_ConnectedMassScale: 1
---- !u!114 &3047841591412366485
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 3311946476333735965}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: -1283557461, guid: 7033f03d09d1bd0032d912463ac99743, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  Group: 0
-  prefixField: -1
-  Synchronization: 3
-  OwnershipTransfer: 0
-  observableSearch: 0
-  ObservedComponents:
-  - {fileID: 0}
-  sceneViewId: 0
-  InstantiationId: -1
-  isRuntimeInstantiated: 0
 --- !u!1 &5462864642204002294
 GameObject:
   m_ObjectHideFlags: 0

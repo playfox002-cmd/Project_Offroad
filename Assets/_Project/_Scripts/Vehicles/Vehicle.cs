@@ -3,8 +3,11 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// Кастомная физика машины на SweepTestAll. Вертикаль несёт подвеска (один раз),
-/// шина прикладывает касательные силы. Rolling — квазистатический slip из баланса моментов,
+/// Координатор физики машины. Всё, что относится к одному колесу (поза, ход подвески,
+/// вертикальная динамика, пятно контакта, визуал), живёт в компоненте Wheel на самом колесе.
+/// Вертикаль — цепочка масс: грунт → шина → колесо
+/// (неподрессоренная масса со своей степенью свободы) → пружина и демпфер → кузов.
+/// Луч только ищет поверхность, силу дают шина и стойка. Rolling — квазистатический slip из баланса моментов,
 /// Spinning/Locked — динамика вращения. Комбинированный slip с коэффициентом связи,
 /// эллипс сцепления с раздельными пиками осей, плато поперечного сцепления за пиком.
 /// Скоростная нормализация поперечного сцепления. Прижимная сила. Продвинутый ARB.
@@ -21,6 +24,7 @@ public class Vehicle : MonoBehaviour
     [Header("Компоновка")]
     [SerializeField] private Transform centerOfMass;
     [SerializeField] private LayerMask drivableLayers = ~0;
+    [Tooltip("Устарело: настройки колеса теперь живут на компоненте Wheel. Список нужен только для перехода.")]
     [SerializeField] private List<WheelSetup> wheels = new List<WheelSetup>();
 
     [Header("Покрытия")]
@@ -71,51 +75,10 @@ public class Vehicle : MonoBehaviour
         public Transform skidMarkPoint;
     }
 
-    private enum WheelMode { Rolling, Spinning, Locked }
-
-    private sealed class WheelState
-    {
-        public WheelSetup setup;
-        public DrivelineWheel dl;
-        public Rigidbody probeBody;
-        public MeshCollider probeCollider;
-        // Твёрдый коллайдер колеса (сфера на ободе). null, если выключен.
-        public SphereCollider hardCollider;
-        public Vector3 baseLocalPos;
-        public Quaternion baseLocalRot = Quaternion.identity;
-        public float extension, spinDeg, omega, shownOmega;
-        public bool grounded, groundedRaw, wasGrounded;
-        public float compressionRaw, compression, prevCompression, rateRaw, compressionRate;
-        public float suspensionForce, load, camberDeg;
-        public Vector3 contactPoint, contactNormal;
-        public Rigidbody groundBody;
-        public Vector3 groundVelocity;
-        public SurfaceContact surf;
-        public float loadSens = 1f;
-        public float sinkage, mudPack, muNoise = 1f, muPeak;
-        public float surfaceResistance;
-        public Vector3 fwd, right;
-        public float vLong, vLat, contactSpeed, slipSpeed, kappa, alphaDeg, displayKappa;
-        public float driveTorque;
-        public float gx, gy, prevGy, frictionUsage;
-        public float speedLatFactor = 1f;
-        public float steerDeg, brakeTorque, edlBrake, handbrakeTorque;
-        public WheelMode mode;
-        public bool absActive, absWithinPeak, handbrakeApplied, edlActive;
-        public bool climbing;
-        public Vector3 climbForce;
-        public bool isLeft, ackValid;
-        public float ackWheelbase, ackHalfTrack;
-        public int scanGroup = -1;
-        public bool reboundLimited;
-        public Vector3 MountLocal => baseLocalPos + setup.suspensionOffset;
-        public Vector3 VisualLocal => MountLocal - Vector3.up * extension;
-    }
-
     private sealed class AxleRuntime
     {
         public int index;
-        public WheelState left, right;
+        public Wheel left, right;
         public VehicleConfig.AxleSpec spec;
         public float trackLocal = 1.5f;
         public float beamRollDeg, articulation01, stopForce, appliedCouple;
@@ -129,7 +92,7 @@ public class Vehicle : MonoBehaviour
     private TireRuntime tire;
     private SurfaceRuntime legacySurface;
 
-    private readonly List<WheelState> states = new List<WheelState>();
+    private readonly List<Wheel> states = new List<Wheel>();
     private readonly List<DrivelineAxle> axleList = new List<DrivelineAxle>();
     private readonly List<(int l, int r)> axlePairs = new List<(int, int)>();
     private readonly List<AxleRuntime> axleBeams = new List<AxleRuntime>();
@@ -140,9 +103,6 @@ public class Vehicle : MonoBehaviour
     private readonly List<RaycastHit> hitBuffer = new List<RaycastHit>(16);
     private float cacheTimer;
 
-    private int scanGroup, scanGroupCount = 1;
-    private bool scanPrimed;
-    private const int MaxWheelScanGroups = 4;
 
     private float rawThrottle, rawBrake, throttleInput, brakeInput, steerInput;
     private bool handbrakeInput, parkingBrake;
@@ -164,19 +124,18 @@ public class Vehicle : MonoBehaviour
     private float scale = 1f, radius, travel, safetyOffset;
     private float stroke, preloadComp;
     private float springK, damperC, damperR, wheelInertia, torqueScale;
+    // Шина и неподрессоренная масса колеса.
+    private float kTire, cTire, unsprungMass, tireForceMax, gravityUp;
     private float minTrack, comHeight;
     private string suspLabel = "";
 
     private static Material lineMaterial;
-    private static readonly Dictionary<(int, int), Mesh> probeMeshes = new Dictionary<(int, int), Mesh>();
-    private static readonly Vector3 ProbePark = new Vector3(0f, -30000f, 0f);
 
     private GUIStyle hudStyle;
     private string hudHeader = "";
     private string[] hudLines = System.Array.Empty<string>();
     private float hudTimer;
 
-    private const float ScanMargin = 0.5f;
     private const float MaxCombinedAlpha = 1.5f;
     private const float MinStrutAlignment = 0.25f;
     private const float LevelNormalY = 0.9986f;
@@ -190,6 +149,11 @@ public class Vehicle : MonoBehaviour
     private const float SlideFloorWindow = 3f;
     private const float StopRateDead = 0.02f;
     private const float StopRateRef = 0.12f;
+    private const int MaxSuspensionSubsteps = 32;
+    // Стабилизация кузова: слабый демпфер скорости и угловой скорости в точке крепления.
+    // Это не замена подвеске, а защита от численного дребезга и раскачки на большой скорости.
+    private const float BodyDampingPerMass = 0.35f;
+    private const float BodyAngularDampingPerMass = 0.8f;
 
     private static readonly bool DebugUiAllowed =
 #if UNITY_EDITOR
@@ -200,6 +164,11 @@ public class Vehicle : MonoBehaviour
 
     public bool ShowDebug => showDebug && DebugUiAllowed;
     public float WheelRadius => radius;
+    // Доступ для компонентов Wheel: масштаб, инерция колеса, слои и свои коллайдеры.
+    internal float Scale => scale;
+    internal float WheelInertia => wheelInertia;
+    internal LayerMask DrivableLayers => drivableLayers;
+    internal bool OwnsCollider(Collider c) => c && ownColliders.Contains(c);
     public float WheelWidth => config ? config.chassis.wheelWidth * scale : 0f;
     public float SuspensionTravel => travel;
     public float SuspensionStroke => stroke;
@@ -207,13 +176,34 @@ public class Vehicle : MonoBehaviour
     public float SpeedKmh => rb ? rb.linearVelocity.magnitude * 3.6f : 0f;
     public float RolloverThresholdG { get; private set; } = float.PositiveInfinity;
 
+    // ────────────────────── Снимок для отладочного рекордера ──────────────────────
+
+    public VehicleConfig Config => config;
+    public Rigidbody Body => rb;
+    public float SteerAngleDeg => steerAngle;
+    public float ThrottleInput => effThrottle;
+    public float BrakeInput => effBrake;
+    public float HandbrakeInput => handbrakeLevel;
+    public bool ParkingBrakeOn => parkingBrake;
+    public int GearIndex => drivetrain.Gearbox.Gear;
+    public bool GearShifting => drivetrain.Gearbox.Shifting;
+    public bool GearboxAuto => drivetrain.Gearbox.Auto;
+    public float Clutch => drivetrain.Gearbox.Clutch;
+    public float EngineRpm => drivetrain.Engine.Rpm;
+    public float InputRpm => drivetrain.InputRpm;
+    public float WheelTorqueTotal => drivetrain.WheelTotalTorque;
+    public float TransmittedTorque => drivetrain.TransmittedTorque;
+    public float EngineBrake => drivetrain.EngineBrakeTorque;
+    public int GroundedWheels => groundedCount;
+    public float Burnout => burnoutLevel;
+    public string SuspensionLabel => suspLabel;
+
     /// <summary>
     /// Очистка статических кэшей между сессиями play-mode без домена reload.
     /// </summary>
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStaticCaches()
     {
-        probeMeshes.Clear();
         lineMaterial = null;
     }
 
@@ -256,11 +246,7 @@ public class Vehicle : MonoBehaviour
     {
         if (runtimeActions) Destroy(runtimeActions);
         runtimeActions = null;
-        foreach (var s in states)
-        {
-            if (s.probeBody) Destroy(s.probeBody.gameObject);
-            if (s.hardCollider) Destroy(s.hardCollider.gameObject);
-        }
+        foreach (var s in states) s.Dispose();
     }
 
     private InputAction Enable(InputActionMap map, string n, bool required)
@@ -330,7 +316,6 @@ public class Vehicle : MonoBehaviour
         IsolateProbes();
         BuildSteeringGeometry();
         BuildAxleBeams();
-        BuildWheelScanGroups();
 
         // Реальная высота ЦМ над плоскостью контакта: среднее по нижним точкам колёс.
         Vector3 comWorld = rb.worldCenterOfMass;
@@ -342,12 +327,38 @@ public class Vehicle : MonoBehaviour
 
         drivetrain.Init(config.engine, config.transmission, axleList);
 
-        float staticComp = rb.mass * 9.81f / Mathf.Max(1, states.Count) / Mathf.Max(1f, springK);
-        if (travel - staticComp > stroke - 0.005f * scale)
+        // Статическая поза должна висеть на пружине, а не лежать на ограничителе отбоя.
+        EnsureDroopReserve();
+    }
+
+    /// <summary>
+    /// Ограничитель отбоя ставится не ниже статической позы плюс запас (droopReserve).
+    /// Если запас меньше, машина стоит на упоре: флаг упора переключается каждый подшаг,
+    /// сила стойки то идёт в кузов, то нет — отсюда дрожь, «прыжки» и увод на стоянке.
+    /// </summary>
+    private void EnsureDroopReserve()
+    {
+        if (states.Count == 0) return;
+        var su = config.suspension;
+        float perWheel = rb.mass * Physics.gravity.magnitude / states.Count;
+        float staticComp = perWheel / Mathf.Max(1f, springK);
+        float staticDefl = Mathf.Clamp(perWheel / Mathf.Max(1f, kTire), 0f, radius * 0.6f);
+        float staticHub = travel - staticComp + staticDefl;
+        float reserve = su.droopReserve > 1e-4f ? su.droopReserve : 0.06f;
+        float need = staticHub + reserve * scale;
+        if (need > travel) need = travel;
+        if (stroke >= need - 1e-6f) return;
+        stroke = need;
+        preloadComp = travel - stroke;
+        foreach (var w in states)
+            w.hubDisp = Mathf.Min(w.hubDisp, stroke);
+        if (staticHub > travel - 1e-3f)
             Debug.LogWarning(
-                $"[Vehicle] '{name}': airborneDroopFraction {config.suspension.airborneDroopFraction:F2} мал " +
-                "для массы/пружины — статическая поза ниже ограничителя отбоя. " +
-                "Увеличьте долю, travel или springRate.", this);
+                $"[Vehicle] '{name}': хода {travel:F3} м не хватает — статика {staticHub:F3} м. " +
+                "Увеличьте travel или springRate.", this);
+        else
+            Debug.Log($"[Vehicle] '{name}': ограничитель отбоя {stroke:F3} м " +
+                      $"(статика {staticHub:F3} м, запас {reserve:F3} м), полный ход {travel:F3} м.", this);
     }
 
     private void Fail(string reason) { Debug.LogError($"[Vehicle] {reason} на '{name}'.", this); enabled = false; }
@@ -376,68 +387,75 @@ public class Vehicle : MonoBehaviour
             wheelInertia *= s2 * s3;
             torqueScale = s3;
             rb.mass = ch.mass * s3;
+            unsprungMass = Mathf.Max(4f, ch.wheelMass * s3);
         }
         else
         {
             springK = su.springRate; damperC = su.damperCompression; damperR = su.damperRebound;
             torqueScale = 1f; rb.mass = ch.mass;
+            unsprungMass = Mathf.Max(4f, ch.wheelMass);
         }
+        kTire = Mathf.Max(1000f, config.tire.tireStiffness * s);
+        cTire = Mathf.Max(0f, config.tire.tireDamping * s);
+        tireForceMax = Mathf.Max(5000f, config.tire.referenceLoad) * 4f;
+        // Масштаб мог измениться — запас над ограничителем отбоя пересчитываем.
+        EnsureDroopReserve();
     }
 
     private void BuildWheels()
     {
         states.Clear(); axlePairs.Clear(); axleList.Clear();
         frontCount = rearCount = 0;
+
+        // Колёсами считаются компоненты Wheel на объектах колёс. Старый список на Vehicle
+        // нужен только для перехода: из него создаются компоненты, и настройки переезжают
+        // на сам объект колеса.
+        MigrateLegacyWheels();
+        if (wheels.Count > 0)
+        {
+            // Список задаёт порядок колёс в логах и эффектах.
+            foreach (var su in wheels)
+            {
+                if (su?.visual == null) continue;
+                if (su.visual.TryGetComponent(out Wheel wheel) && wheel && !states.Contains(wheel))
+                    states.Add(wheel);
+            }
+        }
+        foreach (var wheel in GetComponentsInChildren<Wheel>(true))
+            if (wheel && wheel.Visual && !states.Contains(wheel)) states.Add(wheel);
+        if (states.Count == 0) return;
+
         var axleMap = new Dictionary<int, DrivelineAxle>();
         var pairMap = new Dictionary<int, (int l, int r)>();
-        Quaternion invRot = Quaternion.Inverse(transform.rotation);
-        for (int i = 0; i < wheels.Count; i++)
+        for (int i = 0; i < states.Count; i++)
         {
-            var setup = wheels[i];
-            if (setup?.visual == null) { Debug.LogWarning($"[Vehicle] '{name}': слот #{i} пуст.", this); continue; }
-            var st = new WheelState { setup = setup };
-            st.baseLocalPos = transform.InverseTransformPoint(setup.visual.position);
-            st.baseLocalRot = invRot * setup.visual.rotation;
-            // Стартовая поза — на ограничителе отбоя, единая точка для воздуха и контакта.
-            st.extension = stroke / scale;
-            st.isLeft = st.baseLocalPos.x < -0.001f;
-            st.fwd = transform.forward;
-            st.right = transform.right;
-            st.dl = new DrivelineWheel
+            var st = states[i];
+            st.Initialize(this, stroke, i);
+            int idx = i;
+            if (st.axleIndex == 0) frontCount++; else rearCount++;
+            if (!axleMap.TryGetValue(st.axleIndex, out var axle))
             {
-                axle = setup.axleIndex,
-                left = st.isLeft,
-                driven = setup.isMotor,
-                radius = radius,
-                inertia = wheelInertia
-            };
-            CreateProbe(st, i);
-            states.Add(st);
-            int idx = states.Count - 1;
-            if (setup.axleIndex == 0) frontCount++; else rearCount++;
-            if (!axleMap.TryGetValue(setup.axleIndex, out var axle))
-            {
-                axle = new DrivelineAxle { index = setup.axleIndex, isFront = setup.axleIndex == 0 };
-                axleMap[setup.axleIndex] = axle;
+                axle = new DrivelineAxle { index = st.axleIndex, isFront = st.axleIndex == 0 };
+                axleMap[st.axleIndex] = axle;
             }
             if (st.isLeft) axle.left = st.dl; else axle.right = st.dl;
-            if (!pairMap.TryGetValue(setup.axleIndex, out var p)) p = (-1, -1);
+            if (!pairMap.TryGetValue(st.axleIndex, out var p)) p = (-1, -1);
             // Дубли колёс на одной стороне оси диагностируем явно.
             if (st.isLeft)
             {
                 if (p.l >= 0)
-                    Debug.LogError($"[Vehicle] '{name}': ось {setup.axleIndex} — дубль левого колеса " +
-                                   $"(#{p.l} '{states[p.l].setup.name}' и #{idx} '{setup.name}').", this);
+                    Debug.LogError($"[Vehicle] '{name}': ось {st.axleIndex} — дубль левого колеса " +
+                                   $"(#{p.l} '{states[p.l].WheelName}' и #{idx} '{st.WheelName}').", this);
                 else p.l = idx;
             }
             else
             {
                 if (p.r >= 0)
-                    Debug.LogError($"[Vehicle] '{name}': ось {setup.axleIndex} — дубль правого колеса " +
-                                   $"(#{p.r} '{states[p.r].setup.name}' и #{idx} '{setup.name}').", this);
+                    Debug.LogError($"[Vehicle] '{name}': ось {st.axleIndex} — дубль правого колеса " +
+                                   $"(#{p.r} '{states[p.r].WheelName}' и #{idx} '{st.WheelName}').", this);
                 else p.r = idx;
             }
-            pairMap[setup.axleIndex] = p;
+            pairMap[st.axleIndex] = p;
         }
         foreach (var kv in pairMap) if (kv.Value.l >= 0 && kv.Value.r >= 0) axlePairs.Add(kv.Value);
         foreach (var kv in axleMap)
@@ -448,76 +466,37 @@ public class Vehicle : MonoBehaviour
             if (axleMap[k].left != null && axleMap[k].right != null) axleList.Add(axleMap[k]);
     }
 
-    private void CreateProbe(WheelState st, int index)
-    {
-        var go = new GameObject($"{name}_Probe{index}");
-        go.hideFlags = HideFlags.DontSave;
-        go.layer = gameObject.layer;
-        go.transform.position = ProbePark;
-        st.probeBody = go.AddComponent<Rigidbody>();
-        st.probeBody.isKinematic = true;
-        st.probeBody.useGravity = false;
-        st.probeBody.interpolation = RigidbodyInterpolation.None;
-        st.probeBody.collisionDetectionMode = CollisionDetectionMode.Discrete;
-        st.probeCollider = go.AddComponent<MeshCollider>();
-        st.probeCollider.sharedMesh = GetProbeMesh(config.chassis.wheelRadius, config.chassis.wheelWidth);
-        st.probeCollider.convex = true;
-        st.probeCollider.isTrigger = false;
-        if (config.chassis.wheelHardCollider) CreateHardCollider(st, index);
-    }
-
     /// <summary>
-    /// Сфера на ободе, дочерняя к кузову. Кузов получает удар колесом, а тонкая кромка
-    /// не проскакивает между лучами. Трение нулевое: тягу дают только шины.
+    /// Переносит старый список колёс Vehicle в компоненты Wheel на объектах колёс.
+    /// Если компонент уже есть, его настройки не трогаем.
     /// </summary>
-    private void CreateHardCollider(WheelState st, int index)
+    private void MigrateLegacyWheels()
     {
-        var go = new GameObject($"{name}_WheelCollider{index}");
-        go.hideFlags = HideFlags.DontSave;
-        go.layer = gameObject.layer;
-        go.transform.SetParent(transform, false);
-        go.transform.localPosition = st.baseLocalPos;
-        var sc = go.AddComponent<SphereCollider>();
-        sc.radius = HardColliderRadius();
-        sc.sharedMaterial = GetHardColliderMaterial();
-        st.hardCollider = sc;
-    }
-
-    private float HardColliderRadius()
-    {
-        float k = Mathf.Clamp(config.chassis.wheelHardColliderScale, 0.5f, 1f);
-        return Mathf.Max(0.02f, config.chassis.wheelRadius * k);
-    }
-
-    private static PhysicsMaterial hardColliderMaterial;
-
-    private static PhysicsMaterial GetHardColliderMaterial()
-    {
-        if (hardColliderMaterial) return hardColliderMaterial;
-        hardColliderMaterial = new PhysicsMaterial("WheelHardCollider")
+        foreach (var su in wheels)
         {
-            dynamicFriction = 0f,
-            staticFriction = 0f,
-            bounciness = 0f,
-            frictionCombine = PhysicsMaterialCombine.Minimum,
-            bounceCombine = PhysicsMaterialCombine.Minimum
-        };
-        hardColliderMaterial.hideFlags = HideFlags.DontSave;
-        return hardColliderMaterial;
-    }
-
-    /// <summary>
-    /// Ставит сферы в центры колёс. Вызывается после подвески, когда extension уже обновлён.
-    /// </summary>
-    private void UpdateHardColliders()
-    {
-        float want = HardColliderRadius();
-        foreach (var w in states)
-        {
-            if (!w.hardCollider) continue;
-            w.hardCollider.transform.localPosition = w.VisualLocal;
-            if (!Mathf.Approximately(w.hardCollider.radius, want)) w.hardCollider.radius = want;
+            if (su?.visual == null) continue;
+            if (su.visual.TryGetComponent(out Wheel _)) continue;
+            var wheel = su.visual.gameObject.AddComponent<Wheel>();
+            wheel.wheelName = su.name;
+            wheel.visual = su.visual;
+            wheel.isSteering = su.isSteering;
+            wheel.isMotor = su.isMotor;
+            wheel.axleIndex = su.axleIndex;
+            wheel.suspensionOffset = su.suspensionOffset;
+            wheel.springScale = su.springScale;
+            wheel.damperScale = su.damperScale;
+            wheel.skidMarkPoint = su.skidMarkPoint;
         }
+    }
+
+    /// <summary>Правой кнопкой по Vehicle: создать компоненты Wheel по старому списку.</summary>
+    [ContextMenu("Колёса/Создать компоненты Wheel из списка")]
+    private void MigrateLegacyWheelsMenu()
+    {
+        MigrateLegacyWheels();
+#if UNITY_EDITOR
+        UnityEditor.EditorUtility.SetDirty(this);
+#endif
     }
 
     private void IsolateProbes()
@@ -529,63 +508,21 @@ public class Vehicle : MonoBehaviour
             if (s.probeCollider) ownColliders.Add(s.probeCollider);
             if (s.hardCollider) ownColliders.Add(s.hardCollider);
         }
-        // Свои коллайдеры не сталкиваются между собой: кузов, пробники, твёрдые коллайдеры колёс.
-        // С миром твёрдые коллайдеры сталкиваются — в этом и смысл.
+        // Пробник — отдельное кинематическое тело: с коллайдерами машины он не сталкивается.
+        // Твёрдый коллайдер колеса игнорирует свои коллайдеры сам, при создании (Wheel).
         foreach (var s in states)
         {
-            if (s.probeCollider)
-                foreach (var c in ownColliders)
-                    if (c && c != s.probeCollider) Physics.IgnoreCollision(s.probeCollider, c);
-            if (s.hardCollider)
-                foreach (var c in ownColliders)
-                    if (c && c != s.hardCollider) Physics.IgnoreCollision(s.hardCollider, c);
+            if (!s.probeCollider) continue;
+            foreach (var c in ownColliders)
+                if (c && c != s.probeCollider) Physics.IgnoreCollision(s.probeCollider, c);
         }
-    }
-
-    private static Mesh GetProbeMesh(float r, float w)
-    {
-        var key = (Mathf.RoundToInt(r * 1000f), Mathf.RoundToInt(w * 1000f));
-        if (probeMeshes.TryGetValue(key, out var m) && m) return m;
-        m = BuildCylinder(Mathf.Max(0.02f, r), Mathf.Max(0.02f, w));
-        probeMeshes[key] = m;
-        return m;
-    }
-
-    private static Mesh BuildCylinder(float r, float w)
-    {
-        const int N = 16;
-        float hw = w * 0.5f;
-        var v = new Vector3[2 * N + 2];
-        for (int i = 0; i < N; i++)
-        {
-            float a = i * (2f * Mathf.PI / N);
-            float y = Mathf.Cos(a) * r, z = Mathf.Sin(a) * r;
-            v[i] = new Vector3(-hw, y, z);
-            v[N + i] = new Vector3(hw, y, z);
-        }
-        v[2 * N] = new Vector3(-hw, 0f, 0f);
-        v[2 * N + 1] = new Vector3(hw, 0f, 0f);
-        var t = new int[N * 12];
-        int k = 0;
-        for (int i = 0; i < N; i++)
-        {
-            int j = (i + 1) % N;
-            t[k++] = i; t[k++] = j; t[k++] = N + j;
-            t[k++] = i; t[k++] = N + j; t[k++] = N + i;
-            t[k++] = 2 * N; t[k++] = j; t[k++] = i;
-            t[k++] = 2 * N + 1; t[k++] = N + i; t[k++] = N + j;
-        }
-        var mesh = new Mesh { name = "WheelProbe", vertices = v, triangles = t };
-        mesh.RecalculateBounds();
-        mesh.hideFlags = HideFlags.HideAndDontSave;
-        return mesh;
     }
 
     private void BuildSteeringGeometry()
     {
         float zSum = 0f; int n = 0;
         foreach (var s in states)
-            if (!s.setup.isSteering) { zSum += s.MountLocal.z; n++; }
+            if (!s.isSteering) { zSum += s.MountLocal.z; n++; }
         float zRef = n > 0 ? zSum / n : 0f;
         minTrack = float.MaxValue;
         foreach (var (l, r) in axlePairs)
@@ -609,7 +546,7 @@ public class Vehicle : MonoBehaviour
         foreach (var (l, r) in axlePairs)
         {
             var L = states[l]; var R = states[r];
-            int idx = L.setup.axleIndex;
+            int idx = L.axleIndex;
             axleBeams.Add(new AxleRuntime
             {
                 index = idx,
@@ -660,52 +597,7 @@ public class Vehicle : MonoBehaviour
     private void Update()
     {
         ReadInput();
-        UpdateVisuals();
         TickHud();
-    }
-
-    private void UpdateVisuals()
-    {
-        if (!config) return;
-        float dt = Time.deltaTime;
-        foreach (var w in states)
-        {
-            w.spinDeg = Mathf.Repeat(w.spinDeg + w.shownOmega * Mathf.Rad2Deg * dt, 360f);
-            var t = w.setup.visual;
-            if (!t) continue;
-            t.position = transform.TransformPoint(w.VisualLocal);
-            // Вращаем вокруг реальной оси колеса из baseLocalRot.
-            Vector3 axleAxisLocal = w.baseLocalRot * Vector3.right;
-            Quaternion spin = Quaternion.AngleAxis(w.spinDeg, axleAxisLocal);
-            t.rotation = transform.rotation
-                         * Quaternion.Euler(0f, w.steerDeg, 0f)
-                         * Quaternion.Euler(0f, 0f, w.camberDeg)
-                         * spin
-                         * w.baseLocalRot;
-        }
-        UpdateSkidMarkers();
-    }
-
-    private void UpdateSkidMarkers()
-    {
-        foreach (var w in states)
-        {
-            if (w.setup.skidMarkPoint == null) continue;
-            Vector3 wheelBottom = transform.TransformPoint(w.VisualLocal);
-            if (Physics.Raycast(wheelBottom, Vector3.down, out RaycastHit hit,
-                stroke + safetyOffset + 0.5f, drivableLayers))
-            {
-                w.setup.skidMarkPoint.position = hit.point + hit.normal * 0.01f;
-            }
-            else if (w.grounded)
-            {
-                w.setup.skidMarkPoint.position = w.contactPoint + w.contactNormal * 0.01f;
-            }
-            else
-            {
-                w.setup.skidMarkPoint.position = wheelBottom;
-            }
-        }
     }
 
     private void FixedUpdate()
@@ -725,13 +617,13 @@ public class Vehicle : MonoBehaviour
         UpdateSteering(dt);
         SurfaceGeometrySync.SyncIfDirty();
         RunSuspension(dt);
-        UpdateHardColliders();
+        foreach (var w in states) w.UpdateHardCollider();
         UpdateBurnout(dt);
         RunAxleBeams();
         RunDrivetrain(dt);
         RunTires(dt);
         RunObstacleClimb();
-        RunChassisForces();
+        RunChassisForces(transform.up);
         TickCache(dt);
         ClearOneShotInput();
     }
@@ -761,7 +653,7 @@ public class Vehicle : MonoBehaviour
         float ack = Mathf.Clamp01(s.ackermann);
         foreach (var w in states)
         {
-            if (!w.setup.isSteering || sign == 0f) { w.steerDeg = 0f; continue; }
+            if (!w.isSteering || sign == 0f) { w.steerDeg = 0f; continue; }
             float angle = abs;
             if (ack > 0f && w.ackValid && abs > 0.5f)
             {
@@ -783,198 +675,70 @@ public class Vehicle : MonoBehaviour
     // ─────────────────────────── Подвеска ───────────────────────────
 
     /// <summary>
-    /// Один скан колеса: контакт, нормаль, сжатие, скорость сжатия и покрытие.
-    /// scanDt — время с прошлого скана этого колеса (при группах больше fixedDeltaTime).
+    /// Подвеска и шина как цепочка масс. Кузов держит стойка, стойку — колесо
+    /// (неподрессоренная масса со своей степенью свободы), колесо — шина в пятне.
+    /// Масса распределена по всем звеньям: земля → шина → колесо → пружина → кузов.
     /// </summary>
-    private void ScanWheelContact(WheelState w, float scanDt, Vector3 up, float scanDist, float rateAlpha)
-    {
-        var su = config.suspension;
-        w.grounded = false; w.groundedRaw = false;
-        w.load = 0f; w.suspensionForce = 0f;
-        w.compression = 0f; w.compressionRaw = 0f; w.rateRaw = 0f;
-        w.groundBody = null; w.groundVelocity = Vector3.zero;
-        w.climbing = false; w.climbForce = Vector3.zero;
-        w.surfaceResistance = 0f;
-        Vector3 mountLocal = w.MountLocal;
-        Vector3 origin = transform.TransformPoint(mountLocal + Vector3.up * su.safetyOffset);
-        Quaternion rot = transform.rotation * Quaternion.Euler(0f, w.steerDeg, 0f);
-        int count = Sweep(w, origin, rot, -up, scanDist);
-        float best = float.MaxValue; RaycastHit bestHit = default;
-        for (int i = 0; i < count; i++)
-            if (hitBuffer[i].distance < best) { best = hitBuffer[i].distance; bestHit = hitBuffer[i]; }
-        if (best < float.MaxValue && best - safetyOffset <= stroke)
-        {
-            float dist = Mathf.Max(0f, best - safetyOffset);
-            w.compressionRaw = Mathf.Clamp(travel - dist, 0f, travel);
-            w.groundedRaw = true;
-            bool deep = best <= 1e-4f;
-            w.contactPoint = deep ? transform.TransformPoint(mountLocal) : bestHit.point;
-            w.contactNormal = deep || bestHit.normal.sqrMagnitude < 0.5f ? up : bestHit.normal;
-            w.groundBody = bestHit.collider ? bestHit.collider.attachedRigidbody : null;
-            if (w.groundBody && !w.groundBody.isKinematic)
-                w.groundVelocity = w.groundBody.GetPointVelocity(w.contactPoint);
-            float rate = 0f;
-            if (w.wasGrounded) rate = (w.compressionRaw - w.prevCompression) / scanDt;
-            Vector3 relVel = rb.GetPointVelocity(w.contactPoint) - w.groundVelocity;
-            float align = Mathf.Max(Vector3.Dot(up, w.contactNormal), MinStrutAlignment);
-            float exact = -Vector3.Dot(relVel, w.contactNormal) / align;
-            float levelBlend = Mathf.InverseLerp(TiltedNormalY, LevelNormalY, w.contactNormal.y);
-            rate = Mathf.Lerp(exact, w.wasGrounded ? rate : exact, levelBlend);
-            rate = Mathf.Clamp(rate, -su.maxCompressionRate, su.maxCompressionRate);
-            w.prevCompression = w.compressionRaw;
-            w.wasGrounded = true;
-            w.rateRaw = Mathf.Lerp(w.rateRaw, rate, rateAlpha);
-            w.surf = ResolveSurface(bestHit.collider, w.contactPoint);
-        }
-        else
-        {
-            w.surf = DefaultContact();
-            w.sinkage = Mathf.MoveTowards(w.sinkage, 0f, scanDt);
-            w.wasGrounded = false; w.prevCompression = 0f; w.rateRaw = 0f;
-        }
-        w.compression = w.compressionRaw;
-        w.compressionRate = w.rateRaw;
-        w.grounded = w.groundedRaw;
-    }
-
-    /// <summary>
-    /// Разложить колёса по группам скана. Колёса одной оси идут в одной группе:
-    /// иначе баланс оси видит контакт разного возраста слева и справа.
-    /// wheelScanGroups = 1 — все в группе 0, скан каждый FixedUpdate (как раньше).
-    /// </summary>
-    private void BuildWheelScanGroups()
-    {
-        int want = Mathf.Clamp(config.chassis.wheelScanGroups, 1, MaxWheelScanGroups);
-        for (int i = 0; i < states.Count; i++) states[i].scanGroup = -1;
-        scanGroup = -1;
-        scanPrimed = false;
-
-        if (want <= 1 || axleBeams.Count == 0)
-        {
-            for (int i = 0; i < states.Count; i++) states[i].scanGroup = 0;
-            scanGroupCount = 1;
-            return;
-        }
-
-        int next = 0;
-        foreach (var ax in axleBeams)
-        {
-            ax.left.scanGroup = next;
-            ax.right.scanGroup = next;
-            next++;
-        }
-        for (int i = 0; i < states.Count; i++)
-            if (states[i].scanGroup < 0) states[i].scanGroup = next++;
-
-        // Групп не больше, чем нужно: пустых кадров без скана быть не должно.
-        scanGroupCount = Mathf.Clamp(next, 1, want);
-        for (int i = 0; i < states.Count; i++)
-            states[i].scanGroup %= scanGroupCount;
-    }
-
     private void RunSuspension(float dt)
     {
         var su = config.suspension;
-        // Скан только до ограничителя отбоя: ниже колесо физически не дотягивается.
-        float scan = stroke + safetyOffset + ScanMargin * scale;
         Vector3 up = transform.up;
+        gravityUp = Vector3.Dot(Physics.gravity, up);
 
-        // Группы: по умолчанию 1 — скан всех колёс каждый FixedUpdate, как раньше.
-        int groups = Mathf.Max(1, scanGroupCount);
-        bool scanAll = groups <= 1 || !scanPrimed;
-        float scanDt = scanAll ? dt : dt * groups;
-        float scanAlpha = 1f - Mathf.Exp(-su.rateSmoothing * scanDt);
-        if (!scanAll) scanGroup = (scanGroup + 1) % groups;
+        // 1. Геометрия: где поверхность под каждым колесом (один луч на колесо за кадр).
+        foreach (var w in states) w.SampleGround(up);
 
-        for (int idx = 0; idx < states.Count; idx++)
+        // 2. Скорости звеньев вдоль стойки: кузов над колесом и поверхность под ним.
+        foreach (var w in states)
         {
-            var w = states[idx];
-            // Эти поля всегда сбрасываются: их заполняют заново в этом кадре.
-            w.load = 0f; w.suspensionForce = 0f;
-            w.climbing = false; w.climbForce = Vector3.zero;
-            w.surfaceResistance = 0f;
-            if (scanAll || w.scanGroup == scanGroup)
-                ScanWheelContact(w, scanDt, up, scan, scanAlpha);
-            // Иначе остаётся контакт прошлого скана: силы считаются по нему.
+            w.strutForce = 0f; w.tireDefl = 0f; w.chassisForce = 0f;
+            w.bodyUp = Vector3.Dot(rb.GetPointVelocity(transform.TransformPoint(w.MountLocal)), up);
+            w.groundUp = Vector3.Dot(w.groundVelocity, up);
         }
-        scanPrimed = true;
-        foreach (var ax in axleBeams) SolveAxleKinematics(ax);
+
+        // 3. Вертикальная динамика колёс подшагами: жёсткая шина на лёгком колесе
+        //    требует шага меньше 0.2/ω, иначе явная схема разваливается.
+        int steps = Mathf.Clamp(
+            Mathf.CeilToInt(dt * Mathf.Sqrt(kTire / unsprungMass) / 0.12f),
+            4, MaxSuspensionSubsteps);
+        float h = dt / steps;
+        var susp = SuspensionParams();
+        for (int s = 0; s < steps; s++)
+            foreach (var w in states) w.StepSuspension(h, susp);
+
+        // 4. Кинематика осей по текущему ходу, затем раздача сил:
+        //    стойка или упор хода — в кузов, шина — в грунт.
         groundedCount = 0;
         foreach (var w in states)
         {
-            if (w.grounded)
+            w.compression = Mathf.Clamp(travel - w.hubDisp, 0f, travel);
+            w.compressionRate = -w.hubVel;
+            w.grounded = w.groundValid && w.tireDefl > 1e-4f;
+            w.load = w.grounded ? w.tireForce : 0f;
+            w.loadSens = tire.LoadSensitivity(w.load / tire.referenceLoad);
+            if (w.grounded) groundedCount++;
+
+            // Сила на кузов — по нормали поверхности, как в старой модели:
+            // на ровном месте нормаль ≈ up, на склоне кузов толкает перпендикулярно склону.
+            // На крутой поверхности (>60°) вклад снижаем к вертикали, иначе кузов унесёт.
+            if (Mathf.Abs(w.chassisForce) > 1e-3f)
             {
-                float soft = Mathf.Clamp01(w.surf.softness);
-                float k = springK * w.setup.springScale * (1f - soft);
-                float c = damperC * w.setup.damperScale * (1f + soft);
-                float r = damperR * w.setup.damperScale * (1f + soft);
-
-                // Ход от ограничителя отбоя (0 = стойка на упоре).
-                float cStop = Mathf.Max(0f, w.compression - preloadComp);
-                float x01 = Mathf.Clamp01(cStop / Mathf.Max(1e-4f, stroke));
-                float prog = su.springProgression != null && su.springProgression.length > 0
-                    ? Mathf.Max(0f, su.springProgression.Evaluate(x01)) : 1f;
-
-                // Пружина с преднагрузкой ограничителя: на упоре сила не ноль, как у реального преднатяга.
-                float spring = w.compression * k * prog;
-
-                float bump = 0f, bumpDamp = 0f;
-                float stopTravel = stroke * su.bumpStopFraction;
-                if (stopTravel > 1e-4f && su.bumpStopRate > 0f)
-                {
-                    float pen = cStop - (stroke - stopTravel);
-                    if (pen > 0f)
-                    {
-                        float t = Mathf.Clamp01(pen / stopTravel);
-                        bump = su.bumpStopRate * w.setup.springScale * scale * pen
-                               * Mathf.Pow(t, su.bumpStopExponent - 1f);
-                        if (w.compressionRate > 0f)
-                            bumpDamp = w.compressionRate * su.bumpStopDamping * w.setup.damperScale * t;
-                    }
-                }
-
-                float elastic = spring + bump;
-                float damp = bumpDamp;
-                float absRate = Mathf.Abs(w.compressionRate);
-                if (absRate > 1e-5f)
-                {
-                    float fade = Mathf.Clamp01((absRate - su.damperDeadzone * 0.25f)
-                                               / Mathf.Max(1e-4f, su.damperDeadzone));
-                    damp += w.compressionRate * (w.compressionRate > 0f ? c : r) * fade;
-                }
-
-                // Натяжение ограничителя отбоя: когда шасси тянет стойку вверх на упоре,
-                // преднагрузка не идёт в кузов — иначе скачок силы и дребезг на отрыве.
-                float stopTension = 0f;
-                if (cStop < stroke * 0.02f && w.compressionRate < -StopRateDead)
-                    stopTension = spring * Mathf.Clamp01((-w.compressionRate - StopRateDead) / StopRateRef);
-
-                w.suspensionForce = Mathf.Clamp(elastic + damp - stopTension, 0f, elastic * su.loadDamperClamp);
-                w.load = w.suspensionForce;
-                w.loadSens = tire.LoadSensitivity(w.load / tire.referenceLoad);
                 float upright = up.y;
                 if (w.contactNormal.y < SteepNormalY)
                     upright = Mathf.Lerp(Vector3.Dot(up, w.contactNormal), up.y,
                         Mathf.Max(w.contactNormal.y, 0f) / SteepNormalY);
-                Vector3 support = w.contactNormal * (w.suspensionForce * upright);
+                Vector3 support = w.contactNormal * (w.chassisForce * upright);
                 AddBodyForce(support, w.contactPoint);
-                if (w.groundBody && !w.groundBody.isKinematic)
+                if (w.tireForce > 0f && w.groundBody && !w.groundBody.isKinematic)
                     w.groundBody.AddForceAtPosition(-support, w.contactPoint);
-                groundedCount++;
-            }
-            else
-            {
-                w.suspensionForce = 0f; w.load = 0f; w.loadSens = 1f;
-                w.compressionRate = 0f;
             }
 
-            // Единый предел расширения: и в воздухе, и при контакте — одна точка отбоя.
+            // Ход показываем прямо из физики колеса: сглаживать больше нечего.
             float maxExtLocal = stroke / scale;
-            float targetExt = Mathf.Clamp((travel - w.compression) / scale, su.minExtension, maxExtLocal);
-            w.extension = Mathf.MoveTowards(w.extension, targetExt, su.visualSmoothing * dt);
-            if (Mathf.Abs(w.extension - targetExt) < su.snapThreshold) w.extension = targetExt;
+            w.extension = Mathf.Clamp(w.hubDisp / scale, su.minExtension, maxExtLocal);
             w.reboundLimited = w.extension >= maxExtLocal - 1e-4f;
         }
+        foreach (var ax in axleBeams) SolveAxleKinematics(ax);
     }
 
     private void SolveAxleKinematics(AxleRuntime ax)
@@ -1026,6 +790,10 @@ public class Vehicle : MonoBehaviour
                 : (spec.type == SuspensionType.Independent ? su.antiRollStiffness : 0f);
             float arbRebound = spec.arbRebound >= 0f ? spec.arbRebound : arbCompression;
             float roll = L.compression - R.compression;
+            // Шум sweep'а при почти нулевом roll даёт ложные силы, а Clamp по maxLoad
+            // режет их в произвольную сторону.
+            const float rollDead = 2e-4f;
+            if (Mathf.Abs(roll) < rollDead) continue;
 
             float arb;
             if (roll > 0f) arb = arbCompression;
@@ -1047,41 +815,16 @@ public class Vehicle : MonoBehaviour
                 f += spec.articulationDamping * scale * (L.compressionRate - R.compressionRate);
 
             f = Mathf.Clamp(f, -maxLoad, maxLoad);
-            if (Mathf.Abs(f) < 1e-3f) continue;
+            if (Mathf.Abs(f) < 2f) continue;
 
             ax.appliedCouple = f;
-            L.load = Mathf.Max(0f, L.suspensionForce + f);
-            R.load = Mathf.Max(0f, R.suspensionForce - f);
+            L.load = Mathf.Max(0f, L.tireForce + f);
+            R.load = Mathf.Max(0f, R.tireForce - f);
             L.loadSens = tire.LoadSensitivity(L.load / tire.referenceLoad);
             R.loadSens = tire.LoadSensitivity(R.load / tire.referenceLoad);
             AddBodyForce(up * f, transform.TransformPoint(L.VisualLocal));
             AddBodyForce(-up * f, transform.TransformPoint(R.VisualLocal));
         }
-    }
-
-    private int Sweep(WheelState w, Vector3 origin, Quaternion rot, Vector3 dir, float distance)
-    {
-        w.probeBody.position = origin;
-        w.probeBody.rotation = rot;
-        var raw = w.probeBody.SweepTestAll(dir, distance, QueryTriggerInteraction.Ignore);
-        w.probeBody.position = ProbePark;
-        hitBuffer.Clear();
-        Vector3 dirN = dir.sqrMagnitude > 1e-8f ? dir.normalized : Vector3.down;
-        for (int i = 0; i < raw.Length; i++)
-        {
-            var h = raw[i];
-            if (h.collider == null || h.distance < 0f) continue;
-            if (ownColliders.Contains(h.collider)) continue;
-            if ((drivableLayers.value & (1 << h.collider.gameObject.layer)) == 0) continue;
-            if (h.distance <= 1e-5f)
-            {
-                h.distance = 0f;
-                if (h.normal.sqrMagnitude < 0.5f) h.normal = -dirN;
-                h.point = origin;
-            }
-            hitBuffer.Add(h);
-        }
-        return hitBuffer.Count;
     }
 
     // ─────────────────────────── Покрытия ───────────────────────────
@@ -1104,11 +847,11 @@ public class Vehicle : MonoBehaviour
         return s;
     }
 
-    private SurfaceContact DefaultContact() => fallbackSurface != null
+    internal SurfaceContact DefaultContact() => fallbackSurface != null
         ? SurfaceContact.From(fallbackSurface)
         : SurfaceContact.Legacy(legacySurface, config.defaultSurfaceMu, config.tire.rollingResistance);
 
-    private SurfaceContact ResolveSurface(Collider col, Vector3 worldPoint)
+    internal SurfaceContact ResolveSurface(Collider col, Vector3 worldPoint)
     {
         var s = DefaultContact();
         if (col)
@@ -1119,6 +862,14 @@ public class Vehicle : MonoBehaviour
             {
                 var sp = GetSurface(col);
                 if (sp && sp.surface != null) s = SurfaceContact.From(sp.surface);
+                else if (config.usePhysicMaterialMu)
+                {
+                    // Нет SurfaceConfig — берём μ из PhysicMaterial грунта (среднее
+                    // статического и динамического трения). Это только параметр шины:
+                    // трение PhysX в колёсах не участвует, колёса — лучи.
+                    var pm = col.sharedMaterial;
+                    if (pm) s.mu = Mathf.Clamp((pm.staticFriction + pm.dynamicFriction) * 0.5f, 0.05f, 1.5f);
+                }
             }
         }
         SurfaceZone.Apply(worldPoint, ref s);
@@ -1194,14 +945,14 @@ public class Vehicle : MonoBehaviour
             if (w.dl.driven) drivenTorqueSum += Mathf.Abs(w.dl.driveTorque + w.dl.couplingTorque);
     }
 
-    private bool IsHandbrakeAxle(WheelState w) => config.brakes.handbrakeAxle switch
+    private bool IsHandbrakeAxle(Wheel w) => config.brakes.handbrakeAxle switch
     {
-        VehicleConfig.BrakeSpec.HandbrakeAxleMode.Front => w.setup.axleIndex == 0,
+        VehicleConfig.BrakeSpec.HandbrakeAxleMode.Front => w.axleIndex == 0,
         VehicleConfig.BrakeSpec.HandbrakeAxleMode.All => true,
-        _ => w.setup.axleIndex > 0
+        _ => w.axleIndex > 0
     };
 
-    private float BrakeShare(WheelState w) => w.setup.axleIndex == 0
+    private float BrakeShare(Wheel w) => w.axleIndex == 0
         ? config.brakes.frontBias / Mathf.Max(1, frontCount)
         : (1f - config.brakes.frontBias) / Mathf.Max(1, rearCount);
 
@@ -1209,16 +960,28 @@ public class Vehicle : MonoBehaviour
 
     private float LateralGripWithSlideFloor(SurfaceRuntime rt, float xNorm, float latMult)
     {
+        if (xNorm < 1e-4f) return 0f;
         float g = rt.Lat(xNorm);
         float past = Mathf.InverseLerp(1f, 1f + SlideFloorWindow, xNorm);
         return Mathf.Lerp(g, Mathf.Max(g, slideLateralGripFloor), past) * latMult;
+    }
+
+    // Знак боковой силы шины. У нуля боковой скорости сила плавно уходит в ноль,
+    // а не переключает знак каждый шаг: скачок знака давал дрожь и медленное «ползание».
+    private float LateralSign(Wheel w)
+    {
+        float blend = Mathf.Max(0.02f, config.tire.gripBlendSpeed);
+        return -Mathf.Clamp(w.vLat / blend, -1f, 1f);
     }
 
     private void RunTires(float dt)
     {
         var br = config.brakes;
         var assist = config.assists;
-        float tc = Mathf.Clamp01(assist.tractionControl);
+        // Штатные системы: выключенный включатель полностью снимает влияние.
+        float tc = assist.tractionControlEnabled ? Mathf.Clamp01(assist.tractionControl) : 0f;
+        float absStrength = assist.absEnabled ? Mathf.Clamp01(assist.abs) : 0f;
+        float edlStrength = assist.tractionBrakeEnabled ? Mathf.Clamp01(assist.tractionBrake) : 0f;
         float noiseTime = Time.fixedTime;
 
         foreach (var w in states)
@@ -1296,17 +1059,17 @@ public class Vehicle : MonoBehaviour
 
             bool handbrakeDominant = handbrake > footBrake + 1f;
             w.absActive = false; w.absWithinPeak = false;
-            if (assist.abs > 0f && w.grounded && w.load > 1f && !handbrakeDominant && footBrake > 1f)
+            if (absStrength > 0f && w.grounded && w.load > 1f && !handbrakeDominant && footBrake > 1f)
             {
                 float latUse = Mathf.Clamp01(Mathf.Abs(w.prevGy) / Mathf.Max(1e-3f, sc.latMult));
                 float share = Mathf.Max(Mathf.Sqrt(Mathf.Max(0f, 1f - latUse * latUse)), assist.minCorneringBrakeShare);
-                float rearWeight = w.setup.axleIndex > 0 ? assist.abs : 0f;
+                float rearWeight = w.axleIndex > 0 ? absStrength : 0f;
                 float limit = peakTorque * Mathf.Lerp(1f, share, rearWeight);
-                float limited = Mathf.Lerp(footBrake, Mathf.Min(footBrake, limit), assist.abs);
+                float limited = Mathf.Lerp(footBrake, Mathf.Min(footBrake, limit), absStrength);
                 w.absActive = limited < footBrake - 1e-3f && absV >= br.holdSpeed;
                 w.absWithinPeak = limited <= limit + 1e-3f;
                 footBrake = limited;
-                if (w.absActive && driveTorque * w.vLong < 0f) driveTorque = Mathf.Lerp(driveTorque, 0f, assist.abs);
+                if (w.absActive && driveTorque * w.vLong < 0f) driveTorque = Mathf.Lerp(driveTorque, 0f, absStrength);
             }
 
             w.brakeTorque = Mathf.Max(footBrake, handbrake);
@@ -1346,6 +1109,7 @@ public class Vehicle : MonoBehaviour
             {
                 w.gx = w.gy = 0f; w.frictionUsage = 0f; w.surfaceResistance = 0f;
                 w.speedLatFactor = 1f;
+                w.stDispLat = w.stDispLon = 0f;
                 // ПАТЧ: EDL в воздухе отключён. Он не имеет физического смысла без сцепления
                 // и вызывает автоколебания при подаче в ReactionCap дифференциала.
                 w.edlActive = false;
@@ -1361,11 +1125,11 @@ public class Vehicle : MonoBehaviour
             float absV = Mathf.Abs(w.vLong);
             float alphaRad = w.alphaDeg * Mathf.Deg2Rad;
             float peakK = sc.PeakLon;
-            float slipWindow = w.setup.axleIndex == 0 ? 1f : rearSlipWindowScale;
+            float slipWindow = w.axleIndex == 0 ? 1f : rearSlipWindowScale;
             float peakA = sc.PeakLat * slipWindow;
             float tanPeakA = Mathf.Tan(Mathf.Min(peakA * Mathf.Deg2Rad, MaxCombinedAlpha));
             float lonMult = sc.lonMult;
-            float axleLat = w.setup.axleIndex == 0 ? frontLateralGrip : rearLateralGrip;
+            float axleLat = w.axleIndex == 0 ? frontLateralGrip : rearLateralGrip;
 
             float speedLatFactor = config.tire.lateralSpeedFalloff.Evaluate(w.contactSpeed);
             w.speedLatFactor = speedLatFactor;
@@ -1387,7 +1151,8 @@ public class Vehicle : MonoBehaviour
                 float fReq = net / Mathf.Max(0.01f, radius);
                 float fUse = Mathf.Clamp(fReq, -peakForce, peakForce);
                 targetX = fUse / baseForce;
-                targetY = LateralGripWithSlideFloor(sc.rt, w.alphaDeg / peakA, latMult) * -Mathf.Sign(w.vLat);
+                // Величина — по углу увода (alphaDeg по модулю), знак — против боковой скорости.
+                targetY = LateralGripWithSlideFloor(sc.rt, w.alphaDeg / peakA, latMult) * LateralSign(w);
                 float slipN = sc.rt.InvLon(Mathf.Clamp01(Mathf.Abs(fUse) / peakForce));
                 float slip = Mathf.Clamp(slipN, 0f, 1f) * peakK * Mathf.Sign(fUse);
                 w.omega = (w.vLong + slip * Mathf.Max(absV, tire.slipSpeedFloor)) / radius;
@@ -1410,7 +1175,7 @@ public class Vehicle : MonoBehaviour
                     float alphaEffNorm = Mathf.Atan(rho * tanPeakA) * Mathf.Rad2Deg / peakA;
                     float gLat = LateralGripWithSlideFloor(sc.rt, alphaEffNorm, latMult);
                     targetX = gLon * (cL / s) * Mathf.Sign(w.slipSpeed);
-                    targetY = gLat * (latSlip / s) * -Mathf.Sign(w.vLat);
+                    targetY = gLat * (latSlip / s) * LateralSign(w);
                 }
                 w.displayKappa = w.kappa;
             }
@@ -1422,8 +1187,65 @@ public class Vehicle : MonoBehaviour
                 float fast = dt * tire.relaxMotionRate;
                 float ax = Mathf.Clamp01(Mathf.Lerp(axSlip, Mathf.Max(axSlip, fast), motionBlend));
                 float ay = Mathf.Clamp01(Mathf.Lerp(aySlip, Mathf.Max(aySlip, fast), motionBlend));
-                w.gx = Mathf.Lerp(w.gx, targetX, ax);
-                w.gy = Mathf.Lerp(w.gy, targetY, ay);
+                // Покой: при contactSpeed → 0 коэффициенты ax/ay → 0, gx/gy «замерзают»
+                // и продолжают давить на кузов — самоподдерживающийся дребезг. Гасим силы.
+                bool atRest =
+                    w.contactSpeed < 0.08f &&
+                    Mathf.Abs(w.driveTorque) < 2f &&
+                    w.brakeTorque < 2f &&
+                    rb.linearVelocity.sqrMagnitude < 0.04f &&
+                    rb.angularVelocity.sqrMagnitude < 0.04f;
+
+                if (atRest)
+                {
+                    // Покой: силы больше не обнуляем. Ноль силы отпускает машину на склоне,
+                    // и она снова ползёт (цикл «толчок-отпускание»). У нуля боковая сила
+                    // уже плавная (LateralSign), поэтому дребезга от знака нет.
+                    w.displayKappa = 0f;
+                    w.omega = Mathf.MoveTowards(
+                        w.omega, w.vLong / Mathf.Max(0.05f, radius), 20f * dt);
+                }
+                else
+                {
+                    w.gx = Mathf.Lerp(w.gx, targetX, ax);
+                    w.gy = Mathf.Lerp(w.gy, targetY, ay);
+                }
+            }
+
+            // ── Статическое трение пятна контакта ─────────────────────────────
+            // Сила пропорциональна упругой деформации пятна (а не скорости), поэтому
+            // на уклоне она уравновешивает скатывающую силу, и машина стоит, а не ползёт
+            // с постоянной скоростью 5 см/с, как при чисто скоростной модели.
+            float stSpeed = Mathf.Max(0.05f, config.tire.stictionSpeed);
+            float stBlend = 1f - Mathf.Clamp01(w.contactSpeed / stSpeed);
+            stBlend = stBlend * stBlend * (3f - 2f * stBlend);
+            // Газ срывает статическое трение: иначе тяга колеса не может стронуть машину.
+            float stDriveFade = 1f - Mathf.Clamp01(Mathf.Abs(w.driveTorque) / Mathf.Max(1f, peakForce * radius));
+            stBlend *= stDriveFade * stDriveFade;
+            if (stBlend > 1e-3f)
+            {
+                float stTravel = Mathf.Max(0.005f, config.tire.stictionTravel);
+                w.stDispLat = Mathf.Clamp(w.stDispLat + w.vLat * dt, -stTravel, stTravel);
+                bool lockedNow = w.mode == WheelMode.Locked;
+                // Продольное трение держит только заблокированное колесо: катящееся
+                // должно свободно катиться под уклон.
+                if (lockedNow) w.stDispLon = Mathf.Clamp(w.stDispLon + w.vLong * dt, -stTravel, stTravel);
+                else w.stDispLon = 0f;
+
+                float stK = baseForce / stTravel;              // Н/м
+                float stM = Mathf.Max(1f, w.load / 9.81f);     // доля массы на колесо
+                float stC = 1.4f * Mathf.Sqrt(stK * stM);      // демпфер, чтобы не качало
+                float fLat = -stK * w.stDispLat - stC * w.vLat;
+                float fLon = lockedNow ? -stK * w.stDispLon - stC * w.vLong : 0f;
+                float gyStat = Mathf.Clamp(fLat / baseForce, -latMult, latMult);
+                float gxStat = Mathf.Clamp(fLon / baseForce, -lonMult, lonMult);
+                w.gx = Mathf.Lerp(w.gx, gxStat, stBlend);
+                w.gy = Mathf.Lerp(w.gy, gyStat, stBlend);
+            }
+            else
+            {
+                w.stDispLat = 0f;
+                w.stDispLon = 0f;
             }
 
             w.prevGy = w.gy;
@@ -1452,12 +1274,12 @@ public class Vehicle : MonoBehaviour
 
             float spinBrake = 0f;
             w.edlActive = false;
-            if (assist.tractionBrake > 0f && w.mode == WheelMode.Spinning && w.dl.driven)
+            if (edlStrength > 0f && w.mode == WheelMode.Spinning && w.dl.driven)
             {
                 float excess = Mathf.Abs(w.slipSpeed) - peakK * absV;
                 if (excess > EdlMinExcess)
                 {
-                    spinBrake = assist.tractionBrakeTorque * torqueScale * assist.tractionBrake
+                    spinBrake = assist.tractionBrakeTorque * torqueScale * edlStrength
                                 * Mathf.Clamp01(excess / 3f);
                     w.edlActive = spinBrake > 1f;
                 }
@@ -1486,6 +1308,27 @@ public class Vehicle : MonoBehaviour
         SolveLockedAxles();
     }
 
+    /// <summary>Параметры подвески и шины для подшагов вертикальной динамики колеса.</summary>
+    private WheelSuspensionParams SuspensionParams()
+    {
+        var su = config.suspension;
+        return new WheelSuspensionParams
+        {
+            springK = springK, damperC = damperC, damperR = damperR,
+            kTire = kTire, cTire = cTire, tireForceMax = tireForceMax,
+            unsprungMass = unsprungMass, gravityUp = gravityUp,
+            travel = travel, stroke = stroke, preloadComp = preloadComp, scale = scale,
+            maxCompressionRate = su.maxCompressionRate,
+            bumpStopFraction = su.bumpStopFraction,
+            bumpStopRate = su.bumpStopRate,
+            bumpStopDamping = su.bumpStopDamping,
+            bumpStopExponent = su.bumpStopExponent,
+            loadDamperClamp = su.loadDamperClamp,
+            damperDeadzone = su.damperDeadzone,
+            springProgression = su.springProgression
+        };
+    }
+
     private void RunObstacleClimb()
     {
         var ch = config.chassis;
@@ -1504,13 +1347,13 @@ public class Vehicle : MonoBehaviour
             if (flatFwd.sqrMagnitude < 1e-6f) continue;
             Vector3 dir = flatFwd.normalized * Mathf.Sign(drive);
             Quaternion rot = transform.rotation * Quaternion.Euler(0f, w.steerDeg, 0f);
-            int n = Sweep(w, center, rot, dir, reach);
+            int n = w.Sweep(center, rot, dir, reach, hitBuffer);
             float bestD = float.MaxValue; RaycastHit wall = default;
             for (int i = 0; i < n; i++)
                 if (hitBuffer[i].distance < bestD) { bestD = hitBuffer[i].distance; wall = hitBuffer[i]; }
             if (bestD >= float.MaxValue) continue;
             Vector3 overTop = center + dir * (bestD + radius * 0.35f) + up * radius;
-            int m = Sweep(w, overTop, rot, -up, radius * 2f);
+            int m = w.Sweep(overTop, rot, -up, radius * 2f, hitBuffer);
             float topD = float.MaxValue; RaycastHit top = default;
             for (int i = 0; i < m; i++)
                 if (hitBuffer[i].distance < topD) { topD = hitBuffer[i].distance; top = hitBuffer[i]; }
@@ -1537,7 +1380,7 @@ public class Vehicle : MonoBehaviour
 
     private static float Sqr(float x) => x * x;
 
-    private float DrivelineInertia(WheelState w)
+    private float DrivelineInertia(Wheel w)
     {
         if (!w.dl.driven) return 0f;
         float total = drivetrain.DrivelineInertiaAtWheel;
@@ -1547,7 +1390,7 @@ public class Vehicle : MonoBehaviour
         // при расчёте DrivelineInertiaAtWheel. Двойное урезание вызывало мгновенный стоп.
         foreach (var a in axleList)
         {
-            if (a.index != w.setup.axleIndex) continue;
+            if (a.index != w.axleIndex) continue;
             bool both = a.left.ownSpin && a.right.ownSpin;
             return total * (both ? 0.5f : 0.25f);
         }
@@ -1563,10 +1406,10 @@ public class Vehicle : MonoBehaviour
         foreach (var a in axleList)
         {
             if (!a.left.diffLocked) continue;
-            WheelState wl = null, wr = null;
+            Wheel wl = null, wr = null;
             foreach (var s in states)
             {
-                if (s.setup.axleIndex != a.index) continue;
+                if (s.axleIndex != a.index) continue;
                 if (s.isLeft) wl = s; else wr = s;
             }
             if (wl == null || wr == null) continue;
@@ -1598,8 +1441,24 @@ public class Vehicle : MonoBehaviour
         rb.AddForceAtPosition(force, point);
     }
 
-    private void RunChassisForces()
+    private void RunChassisForces(Vector3 up)
     {
+        // Демпфер кузова в точке крепления каждого колеса: гасит вертикальную и угловую
+        // раскачку, не меняя статику пружин. На стоянке сила мала и не уводит кузов вверх.
+        Vector3 wAng = rb.angularVelocity;
+        foreach (var w in states)
+        {
+            Vector3 mount = transform.TransformPoint(w.MountLocal);
+            Vector3 pVel = rb.GetPointVelocity(mount);
+            float upVel = Mathf.Abs(Vector3.Dot(pVel, up));
+            float angVel = wAng.magnitude;
+            if (upVel < 0.03f && angVel < 0.03f) continue;
+            float mass = Mathf.Max(1f, rb.mass);
+            float fUp = -Vector3.Dot(pVel, up) * BodyDampingPerMass * mass;
+            float maxF = 0.08f * mass * 9.81f;
+            fUp = Mathf.Clamp(fUp, -maxF, maxF);
+            if (Mathf.Abs(fUp) > 1e-3f) AddBodyForce(up * fUp, mount);
+        }
         Vector3 v = rb.linearVelocity;
         float speed = v.magnitude;
         if (speed < 0.01f) return;
@@ -1618,7 +1477,7 @@ public class Vehicle : MonoBehaviour
             foreach (var w in states)
             {
                 if (!w.grounded) continue;
-                if (w.setup.axleIndex == 0) { frontPos += w.contactPoint; fc++; }
+                if (w.axleIndex == 0) { frontPos += w.contactPoint; fc++; }
                 else { rearPos += w.contactPoint; rc++; }
             }
             if (fc > 0) frontPos /= fc; else frontPos = rb.worldCenterOfMass;
@@ -1663,7 +1522,7 @@ public class Vehicle : MonoBehaviour
                 GL.Vertex(stop + transform.right * 0.09f);
             }
 
-            if (w.setup.isSteering)
+            if (w.isSteering)
             {
                 Vector3 h = transform.rotation * Quaternion.Euler(0f, w.steerDeg, 0f) * Vector3.forward;
                 GL.Color(new Color(1f, 0.85f, 0.2f));
@@ -1751,7 +1610,7 @@ public class Vehicle : MonoBehaviour
             foreach (var w in states)
             {
                 if (!w.grounded) continue;
-                if (w.setup.axleIndex == 0) { frontPos += w.contactPoint; fc++; }
+                if (w.axleIndex == 0) { frontPos += w.contactPoint; fc++; }
                 else { rearPos += w.contactPoint; rc++; }
             }
             if (fc > 0) frontPos /= fc; else frontPos = rb.worldCenterOfMass;
@@ -1828,10 +1687,11 @@ public class Vehicle : MonoBehaviour
             if (w.edlActive) st += "+EDL";
             if (w.climbing) st += "+CLIMB";
             if (w.reboundLimited) st += "+REB";
-            hudLines[i] = $"{w.setup.name}: μ{w.muPeak,4:F2} κ{w.displayKappa,5:F2} α{w.alphaDeg,5:F1} " +
+            hudLines[i] = $"{w.WheelName}: μ{w.muPeak,4:F2} κ{w.displayKappa,5:F2} α{w.alphaDeg,5:F1} " +
                           $"Fz{w.load / 1000f,5:F1}kN use{w.frictionUsage * 100f,3:F0}% " +
                           $"latSpd{w.speedLatFactor * 100f,3:F0}% " +
                           $"sink{w.sinkage * 100f,3:F0}cm pack{w.mudPack * 100f,3:F0}% " +
+                          $"def{w.tireDefl * 100f,4:F1}cm hub{w.hubDisp * 100f,4:F1}cm " +
                           $"Tq{w.driveTorque,6:F0} ω{w.omega,6:F1} {st}";
         }
     }
@@ -1854,14 +1714,27 @@ public class Vehicle : MonoBehaviour
         if (centerOfMass) { Gizmos.color = Color.cyan; Gizmos.DrawWireSphere(centerOfMass.position, 0.12f); }
         if (!config) return;
         Gizmos.color = Color.yellow;
-        foreach (var s in wheels)
+        float drop = config.suspension.travel * Mathf.Clamp01(config.suspension.airborneDroopFraction)
+                     * transform.lossyScale.y;
+        var comps = GetComponentsInChildren<Wheel>(true);
+        if (comps.Length == 0)
         {
-            if (s?.visual == null) continue;
-            Vector3 mount = s.visual.position + transform.TransformDirection(s.suspensionOffset);
+            // Компонентов Wheel ещё нет — рисуем по старому списку.
+            foreach (var s in wheels)
+            {
+                if (s?.visual == null) continue;
+                Vector3 mount = s.visual.position + transform.TransformDirection(s.suspensionOffset);
+                Gizmos.DrawWireSphere(mount, 0.06f);
+                Gizmos.DrawLine(mount, mount - transform.up * drop);
+            }
+            return;
+        }
+        foreach (var s in comps)
+        {
+            if (!s || s.Visual == null) continue;
+            Vector3 mount = s.Visual.position + transform.TransformDirection(s.suspensionOffset);
             Gizmos.DrawWireSphere(mount, 0.06f);
-            Gizmos.DrawLine(mount, mount - transform.up *
-                (config.suspension.travel * Mathf.Clamp01(config.suspension.airborneDroopFraction)
-                 * transform.lossyScale.y));
+            Gizmos.DrawLine(mount, mount - transform.up * drop);
         }
     }
 
@@ -1917,6 +1790,75 @@ public class Vehicle : MonoBehaviour
         public SurfaceContact surf;
     }
 
+    /// <summary>Полный снимок колеса для отладочного лога (все силы и режимы).</summary>
+    public struct WheelDebugData
+    {
+        public string name;
+        public int axleIndex;
+        public bool driven, steering;
+        public bool grounded, clamped, reboundLimited, climbing;
+        public int mode; // 0 Rolling, 1 Spinning, 2 Locked
+        public float load, muPeak, alphaDeg, kappa, displayKappa, vLong, vLat, contactSpeed;
+        public float slipSpeed, omega, frictionUsage, sinkage, mudPack;
+        public float tireDefl, hubDisp, hubVel, groundDist, extension;
+        public float springForce, damperForce, strutForce, chassisForce, tireForce;
+        public float steerDeg, driveTorque, brakeTorque, edlBrake, handbrakeTorque;
+        public Vector3 contactPoint, contactNormal, wheelPos;
+        public string groundName;
+        public float surfaceMu;
+    }
+
+    public WheelDebugData GetWheelDebugData(int index)
+    {
+        if (index < 0 || index >= states.Count) return default;
+        var w = states[index];
+        return new WheelDebugData
+        {
+            name = w.WheelName,
+            axleIndex = w.axleIndex,
+            driven = w.dl.driven,
+            steering = w.isSteering,
+            grounded = w.grounded,
+            clamped = w.clamped,
+            reboundLimited = w.reboundLimited,
+            climbing = w.climbing,
+            mode = (int)w.mode,
+            load = w.load,
+            muPeak = w.muPeak,
+            alphaDeg = w.alphaDeg,
+            kappa = w.kappa,
+            displayKappa = w.displayKappa,
+            vLong = w.vLong,
+            vLat = w.vLat,
+            contactSpeed = w.contactSpeed,
+            slipSpeed = w.slipSpeed,
+            omega = w.omega,
+            frictionUsage = w.frictionUsage,
+            sinkage = w.sinkage,
+            mudPack = w.mudPack,
+            tireDefl = w.tireDefl,
+            hubDisp = w.hubDisp,
+            hubVel = w.hubVel,
+            groundDist = w.groundDist,
+            extension = w.extension,
+            springForce = w.springForce,
+            damperForce = w.damperForce,
+            strutForce = w.strutForce,
+            chassisForce = w.chassisForce,
+            tireForce = w.tireForce,
+            steerDeg = w.steerDeg,
+            driveTorque = w.driveTorque,
+            brakeTorque = w.brakeTorque,
+            edlBrake = w.edlBrake,
+            handbrakeTorque = w.handbrakeTorque,
+            contactPoint = w.contactPoint,
+            contactNormal = w.contactNormal,
+            wheelPos = transform.TransformPoint(w.VisualLocal),
+            groundName = w.groundBody ? w.groundBody.name : "",
+            surfaceMu = w.surf.mu
+        };
+    }
+
     public int WheelCount => states.Count;
 
     /// <summary>Текущая доля пробуксовки 0..1. 0 — burnout выключен или не идёт.</summary>
@@ -1926,8 +1868,8 @@ public class Vehicle : MonoBehaviour
     {
         if (index < 0 || index >= states.Count) return default;
         var w = states[index];
-        Vector3 skidPos = w.setup.skidMarkPoint != null
-            ? w.setup.skidMarkPoint.position
+        Vector3 skidPos = w.skidMarkPoint != null
+            ? w.skidMarkPoint.position
             : w.contactPoint;
         return new WheelEffectData
         {
